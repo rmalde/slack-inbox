@@ -89,6 +89,27 @@ test('forward: the queue is bounded', () => {
   assert.equal(f.queue[0].id, 'C0FIXTURE:1700000000.000003');
 });
 
+test('forward: overflow during a send never drops the batch in flight', async () => {
+  let release;
+  const sent = [];
+  let calls = 0;
+  const f = make(async (url, init) => {
+    sent.push(...JSON.parse(init.body).observations.map((o) => o.id));
+    if (calls++ === 0) await new Promise((r) => { release = r; });
+    return { ok: true, status: 200, text: async () => '' };
+  }, { maxQueue: 3 });
+  for (let i = 1; i <= 2; i++) f.push(msg(`1700000000.00000${i}`));
+  const done = f.flush();
+  await new Promise((r) => setImmediate(r));
+  for (let i = 3; i <= 5; i++) f.push(msg(`1700000000.00000${i}`));
+  release();
+  await done;
+  assert.deepEqual(f.queue.map((o) => o.id), [], 'the second round sent the rest');
+  assert.equal(f.stats.dropped, 2);
+  assert.deepEqual(sent.slice(0, 2), ['C0FIXTURE:1700000000.000001', 'C0FIXTURE:1700000000.000002']);
+  assert.ok(sent.includes('C0FIXTURE:1700000000.000005'), 'newest kept');
+});
+
 test('sync: every new message reaches onMessage once, mine and muted included', () => {
   const store = new Store({ meta: { me: 'U0ME', teamId: 'T0FIXTURE' } });
   const dir = new Directory({ users: {}, convs: { C0FIXTURE: { name: 'general' } }, fetchedAt: Date.now() });

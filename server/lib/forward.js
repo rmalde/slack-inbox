@@ -34,6 +34,7 @@ class Forwarder {
     this.pending = new Set(); // "id@revision" already queued
     this.timer = null;
     this.busy = false;
+    this.inFlight = 0; // head of the queue being sent; overflow never drops these
     this.failures = 0;
     this.stats = { forwarded: 0, dropped: 0, queued: 0, lastOkAt: 0, error: null };
   }
@@ -77,7 +78,11 @@ class Forwarder {
     if (!o || this.pending.has(key(o))) return;
     this.pending.add(key(o));
     this.queue.push(o);
-    if (this.queue.length > this.maxQueue) { this.pending.delete(key(this.queue.shift())); this.stats.dropped++; }
+    if (this.queue.length > this.maxQueue) {
+      const [old] = this.queue.splice(this.inFlight, 1);
+      this.pending.delete(key(old));
+      this.stats.dropped++;
+    }
     this.stats.queued = this.queue.length;
     this.schedule(this.flushMs);
   }
@@ -94,7 +99,8 @@ class Forwarder {
     try {
       while (this.queue.length) {
         const batch = this.queue.slice(0, BATCH);
-        const outcome = await this.send(batch);
+        this.inFlight = batch.length;
+        const outcome = await this.send(batch).finally(() => { this.inFlight = 0; });
         if (outcome === 'retry') {
           this.failures++;
           this.schedule(Math.min(300e3, this.flushMs * 2 ** Math.min(this.failures, 8)));
