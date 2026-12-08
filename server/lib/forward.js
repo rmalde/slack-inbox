@@ -24,18 +24,20 @@ const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const key = (o) => `${o.id}@${o.revision}`;
 
 class Forwarder {
-  constructor({ url, token, idToken = async () => null, meta, names = {}, log = () => {}, fetchImpl = fetch, flushMs = 2000, maxQueue = 5000, setTimer = setTimeout }) {
+  constructor({ url, token, idToken = async () => null, meta, names = {}, log = () => {}, fetchImpl = fetch, flushMs = 2000, maxQueue = 5000, setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now }) {
     if (!url || !token) throw new Error('TASKS_FORWARD_URL and TASKS_FORWARD_TOKEN are required');
     const base = new URL(url);
     this.endpoint = new URL('/v1/bridge/observations', base).toString();
     this.audience = base.origin;
-    Object.assign(this, { token, idToken, meta, names, log, fetchImpl, flushMs, maxQueue, setTimer });
+    Object.assign(this, { token, idToken, meta, names, log, fetchImpl, flushMs, maxQueue, setTimer, clearTimer, now });
     this.queue = [];
     this.pending = new Set(); // "id@revision" already queued
     this.timer = null;
     this.busy = false;
     this.inFlight = 0; // head of the queue being sent; overflow never drops these
     this.failures = 0;
+    this.notBefore = 0; // no send before this time while backing off
+    this.single = 0; // after a 400, send this many head items one by one
     this.stats = { forwarded: 0, dropped: 0, queued: 0, lastOkAt: 0, error: null };
   }
 
@@ -69,7 +71,10 @@ class Forwarder {
       coverage: COVERAGE,
     };
     for (const k of Object.keys(content)) if (content[k] === undefined) delete content[k];
-    return { id: `${n.channel}:${n.ts}`, revision: sha(canonical(content)), content };
+    // The revision covers only what Slack sent: display names come from the
+    // directory and change as it fills in, which must not look like an edit.
+    const { userName, channelName, ...sourced } = content;
+    return { id: `${n.channel}:${n.ts}`, revision: sha(canonical(sourced)), content };
   }
 
   push(n) {
@@ -84,7 +89,7 @@ class Forwarder {
       this.stats.dropped++;
     }
     this.stats.queued = this.queue.length;
-    this.schedule(this.flushMs);
+    this.schedule(Math.max(this.flushMs, this.notBefore - this.now()));
   }
 
   schedule(ms) {
@@ -98,15 +103,21 @@ class Forwarder {
     this.busy = true;
     try {
       while (this.queue.length) {
-        const batch = this.queue.slice(0, BATCH);
+        const batch = this.queue.slice(0, this.single > 0 ? 1 : BATCH);
         this.inFlight = batch.length;
         const outcome = await this.send(batch).finally(() => { this.inFlight = 0; });
         if (outcome === 'retry') {
           this.failures++;
-          this.schedule(Math.min(300e3, this.flushMs * 2 ** Math.min(this.failures, 8)));
+          const delay = Math.min(300e3, this.flushMs * 2 ** Math.min(this.failures, 8));
+          this.notBefore = this.now() + delay;
+          if (this.timer) { this.clearTimer(this.timer); this.timer = null; }
+          this.schedule(delay);
           return;
         }
         this.failures = 0;
+        this.notBefore = 0;
+        if (outcome === 'drop' && batch.length > 1) { this.single = batch.length; continue; } // find the bad one
+        if (this.single > 0) this.single--;
         for (const o of this.queue.splice(0, batch.length)) this.pending.delete(key(o));
         if (outcome === 'drop') this.stats.dropped += batch.length;
         else this.stats.forwarded += batch.length;

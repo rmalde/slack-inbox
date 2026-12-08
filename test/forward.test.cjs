@@ -110,6 +110,40 @@ test('forward: overflow during a send never drops the batch in flight', async ()
   assert.ok(sent.includes('C0FIXTURE:1700000000.000005'), 'newest kept');
 });
 
+test('forward: display names do not change the revision', () => {
+  const a = make(async () => ({ ok: true }), { names: { user: (id) => id, channel: () => '#unknown' } }).observation(msg('1700000000.000009'));
+  const b = make(async () => ({ ok: true })).observation(msg('1700000000.000009'));
+  assert.equal(a.revision, b.revision);
+  assert.notEqual(a.content.userName, b.content.userName);
+});
+
+test('forward: backoff holds while new messages arrive', async () => {
+  const timers = [];
+  const { fetchImpl } = fake([503]);
+  let t = 1000;
+  const f = make(fetchImpl, { now: () => t, setTimer: (fn, ms) => { timers.push(ms); return { ms }; }, clearTimer: () => {} });
+  f.push(msg('1700000000.000001'));
+  await f.flush();
+  f.timer = null;
+  f.push(msg('1700000000.000002'));
+  assert.ok(timers.at(-1) >= 4000, `push waits out the backoff (${timers.at(-1)})`);
+});
+
+test('forward: a 400 drops only the bad observation', async () => {
+  const sizes = [];
+  const f = make(async (url, init) => {
+    const obs = JSON.parse(init.body).observations;
+    sizes.push(obs.length);
+    const bad = obs.some((o) => o.id.endsWith('.000002'));
+    return { ok: !bad, status: bad ? 400 : 200, text: async () => '' };
+  });
+  for (let i = 1; i <= 3; i++) f.push(msg(`1700000000.00000${i}`));
+  await f.flush();
+  assert.deepEqual(sizes, [3, 1, 1, 1]);
+  assert.equal(f.stats.dropped, 1);
+  assert.equal(f.stats.forwarded, 2);
+});
+
 test('sync: every new message reaches onMessage once, mine and muted included', () => {
   const store = new Store({ meta: { me: 'U0ME', teamId: 'T0FIXTURE' } });
   const dir = new Directory({ users: {}, convs: { C0FIXTURE: { name: 'general' } }, fetchedAt: Date.now() });
