@@ -13,7 +13,7 @@
     "shell": "electron .",
     "make-icon": "electron scripts/make-icon.js",
     "make-app": "bash scripts/make-app.sh",
-    "test": "node --test test/"
+    "test": "node --test \"test/*.test.*\""
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.2",
