@@ -27,6 +27,14 @@ gcloud builds submit . --project=$P --region=$R --config=cloudbuild.yaml \
 
 DIGEST=$(gcloud artifacts docker images describe "$IMAGE" --project=$P --format='value(image_summary.digest)')
 
+# Forward every Slack message to the task system's api service once its bridge
+# token exists (the task system then stops polling Slack itself).
+FORWARD_ENV=""; FORWARD_SECRET=""
+if gcloud secrets describe slack-inbox-tasks-forward-token --project=$P >/dev/null 2>&1; then
+  FORWARD_ENV="|TASKS_FORWARD_URL=${TASKS_FORWARD_URL:-https://personal-tasks-api-5oc7vjpicq-uw.a.run.app}"
+  FORWARD_SECRET=",TASKS_FORWARD_TOKEN=slack-inbox-tasks-forward-token:latest"
+fi
+
 gcloud run deploy $SERVICE --project=$P --region=$R \
   --image="${IMAGE%:*}@$DIGEST" \
   --service-account=$RUNTIME_SA \
@@ -34,7 +42,7 @@ gcloud run deploy $SERVICE --project=$P --region=$R \
   --scaling=1 --no-cpu-throttling \
   --cpu=1 --memory=1Gi --concurrency=200 --timeout=3600 \
   --add-cloudsql-instances=$SQL \
-  --set-env-vars="^|^IAP_AUDIENCE=/projects/816940909309/locations/$R/services/$SERVICE|INBOX_ORIGINS=$URL|INBOX_ALLOWED_EMAILS=ronak@trajectory.ai,$RUNTIME_SA|ARCHIVE_ORIGIN=https://personal-tasks-archive-5oc7vjpicq-uw.a.run.app|ARCHIVE_DEVICE_ID=device-slack-cloud|TASK_OWNER_URL=https://personal-tasks-owner-5oc7vjpicq-uw.a.run.app" \
-  --set-secrets="DATABASE_URL=slack-inbox-database-url:latest,SLACK_USER_TOKEN=slack-inbox-user-token:latest,SLACK_APP_TOKEN=slack-inbox-app-token:latest,VAPID_KEYS=slack-inbox-vapid-keys:latest,ARCHIVE_DEVICE_KEY=slack-inbox-archive-device-key:latest,OPENROUTER_API_KEY=OPENROUTER_API_KEY:latest"
+  --set-env-vars="^|^IAP_AUDIENCE=/projects/816940909309/locations/$R/services/$SERVICE|INBOX_ORIGINS=$URL|INBOX_ALLOWED_EMAILS=ronak@trajectory.ai,$RUNTIME_SA|ARCHIVE_ORIGIN=https://personal-tasks-archive-5oc7vjpicq-uw.a.run.app|ARCHIVE_DEVICE_ID=device-slack-cloud|TASK_OWNER_URL=https://personal-tasks-owner-5oc7vjpicq-uw.a.run.app$FORWARD_ENV" \
+  --set-secrets="DATABASE_URL=slack-inbox-database-url:latest,SLACK_USER_TOKEN=slack-inbox-user-token:latest,SLACK_APP_TOKEN=slack-inbox-app-token:latest,VAPID_KEYS=slack-inbox-vapid-keys:latest,ARCHIVE_DEVICE_KEY=slack-inbox-archive-device-key:latest,OPENROUTER_API_KEY=OPENROUTER_API_KEY:latest$FORWARD_SECRET"
 
 echo "Deployed $URL ($DIGEST)"

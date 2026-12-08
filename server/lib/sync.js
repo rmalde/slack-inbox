@@ -63,11 +63,12 @@ function dayStr(sec) {
 }
 
 class Sync {
-  constructor({ store, dir, onChange, onNotify, log }) {
+  constructor({ store, dir, onChange, onNotify, onMessage, log }) {
     this.store = store;
     this.dir = dir;
     this.onChange = onChange || (() => {});
     this.onNotify = onNotify || (() => {});
+    this.onMessage = onMessage || (() => {}); // every new message, before inbox filtering
     this.log = log || (() => {});
     this.seen = new Map(); // "C:ts" -> true, bounded
     this.rootQueue = new Set();
@@ -218,6 +219,7 @@ class Sync {
         if (this.seen.has(sk)) continue;
         this.seen.set(sk, true);
         if (this.seen.size > 8000) this.seen.delete(this.seen.keys().next().value);
+        try { this.onMessage(n); } catch (e) { this.log('onMessage', e.message); }
 
         const key = this.keyFor(n);
         const kind = this.dir.convKind(n.channel);
