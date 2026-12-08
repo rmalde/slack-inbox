@@ -1,29 +1,32 @@
 'use strict';
 
 // People + conversations the inbox needs to render names and avatars.
-// Cached to directory.json so launch is instant; refreshed in the background.
+// Cached in the database (kv "directory") so start-up is instant; refreshed in
+// the background and when Slack reports a change.
 
-const fs = require('fs');
-const path = require('path');
 const slack = require('./slack');
 
 class Directory {
-  constructor(userData) {
-    this.file = path.join(userData, 'directory.json');
+  // saved: the last persisted { users, convs, fetchedAt } or null.
+  // persist(snapshot): called (debounced) after changes.
+  constructor(saved, persist = () => {}) {
     this.users = {};    // id -> { name, real, avatar, bot, deleted }
     this.convs = {};    // id -> { name, im, mpim, private, user, members? }
     this.member = new Set();
     this.fetchedAt = 0;
-    try {
-      const d = JSON.parse(fs.readFileSync(this.file, 'utf8'));
-      Object.assign(this, { users: d.users || {}, convs: d.convs || {}, fetchedAt: d.fetchedAt || 0 });
+    this.persist = persist;
+    if (saved) {
+      Object.assign(this, { users: saved.users || {}, convs: saved.convs || {}, fetchedAt: saved.fetchedAt || 0 });
       this.member = new Set(Object.keys(this.convs));
-    } catch { /* first run */ }
+    }
     this._pendingUsers = new Map();
   }
 
   _save() {
-    fs.writeFileSync(this.file, JSON.stringify({ users: this.users, convs: this.convs, fetchedAt: this.fetchedAt }));
+    clearTimeout(this._saveT);
+    this._saveT = setTimeout(() => {
+      Promise.resolve(this.persist({ users: this.users, convs: this.convs, fetchedAt: this.fetchedAt })).catch(() => {});
+    }, 500);
   }
 
   static _user(u) {
@@ -89,6 +92,37 @@ class Directory {
       .finally(() => this._pendingUsers.delete(id));
     this._pendingUsers.set(id, p);
     return p;
+  }
+
+  // A conversation we haven't seen (a new DM, a channel just joined).
+  async ensureConv(id) {
+    if (!id || this.convs[id]) return;
+    try {
+      const { channel: c } = await slack.call('conversations.info', { channel: id });
+      this.convs[id] = {
+        name: c.name || null, im: !!c.is_im, mpim: !!c.is_mpim,
+        private: !!c.is_private, user: c.user || null, ext: !!c.is_ext_shared, members: null,
+      };
+      this.member.add(id);
+      if (c.user) await this.ensureUser(c.user);
+      this._save();
+      if (c.is_mpim) this._fillMpims();
+    } catch { /* leave unknown; the next full refresh fills it */ }
+  }
+
+  // A user_change / team_join event.
+  applyUser(u) {
+    if (!u || !u.id) return;
+    this.users[u.id] = Directory._user(u);
+    this._save();
+  }
+
+  // member_left_channel / channel_left: stop treating it as ours.
+  forgetConv(id) {
+    if (!this.convs[id]) return;
+    delete this.convs[id];
+    this.member.delete(id);
+    this._save();
   }
 
   userName(id) { return (this.users[id] && this.users[id].name) || id || 'Someone'; }

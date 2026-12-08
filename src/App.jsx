@@ -3,6 +3,7 @@ import InboxList from './components/InboxList';
 import Reader from './components/Reader';
 import { plain } from './lib/mrkdwn';
 import { SettingsIcon, CheckIcon } from './components/Icons';
+import { setBadge, push, isShell } from './lib/api';
 
 const EMPTY_DIR = { users: {}, channels: {}, me: null, customEmoji: {} };
 const tsNum = (s) => parseFloat(s || 0);
@@ -23,6 +24,10 @@ export default function App() {
   const [collapsed, setCollapsed] = useState(() => loadPref('collapsed', {}));
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settings, setSettings] = useState(null);
+  const [pushState, setPushState] = useState('unsupported');
+  // Phone layout: one pane at a time, list first.
+  const [narrow, setNarrow] = useState(() => window.matchMedia('(max-width: 700px)').matches);
+  const [readerOpen, setReaderOpen] = useState(false);
   const composerRef = useRef(null);
   const agentRef = useRef(null);
   const copyLinkRef = useRef(null);
@@ -49,8 +54,13 @@ export default function App() {
       window.api.on('inbox-changed', refresh),
       window.api.on('directory-changed', refreshDir),
       window.api.on('session-changed', refresh),
-      window.api.on('select', (key) => { setViewRaw('inbox'); setSelectedKey(key); }),
+      window.api.on('select', (key) => { setViewRaw('inbox'); setSelectedKey(key); setReaderOpen(true); }),
     ];
+    push.state().then(setPushState, () => {});
+    const mq = window.matchMedia('(max-width: 700px)');
+    const onMq = () => setNarrow(mq.matches);
+    mq.addEventListener('change', onMq);
+    offs.push(() => mq.removeEventListener('change', onMq));
     return () => offs.forEach((f) => f());
   }, [refresh, refreshDir]);
 
@@ -92,14 +102,21 @@ export default function App() {
   const flat = useMemo(() => sections.flatMap((s) => (collapsed[s.id] ? [] : s.items)), [sections, collapsed]);
   const counts = useMemo(() => {
     const inbox = items.filter((i) => !i.archived);
-    return { inbox: inbox.length, unread: inbox.filter((i) => i.unread).length, archived: items.length - inbox.length };
+    return {
+      inbox: inbox.length,
+      unread: inbox.filter((i) => i.unread).length,
+      archived: items.length - inbox.length,
+      badge: inbox.filter((i) => i.unread && i.section === 'you').length,
+    };
   }, [items]);
+  useEffect(() => { setBadge(counts.badge); }, [counts.badge]);
   const selected = useMemo(() => items.find((i) => i.key === selectedKey) || null, [items, selectedKey]);
 
   // Mark opened when an item becomes the selection.
+  // On a phone the selection is only "opened" once the reader is showing.
   useEffect(() => {
-    if (selected && selected.unread) window.api.open(selected.key);
-  }, [selectedKey]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (selected && selected.unread && (!narrow || readerOpen)) window.api.open(selected.key);
+  }, [selectedKey, readerOpen]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---- actions --------------------------------------------------------------
 
@@ -123,7 +140,7 @@ export default function App() {
     if (!keys.length) return;
     const prevSel = selectedKey;
     const unarchiving = view === 'archived';
-    if (keys.includes(selectedKey)) setSelectedKey(neighborAfter(keys));
+    if (keys.includes(selectedKey)) { setSelectedKey(neighborAfter(keys)); if (narrow) setReaderOpen(false); }
     // Optimistic: flip locally, then persist.
     setItems((xs) => xs.map((x) => (keys.includes(x.key) ? { ...x, archived: !unarchiving, unread: unarchiving ? x.unread : false } : x)));
     if (unarchiving) {
@@ -163,11 +180,27 @@ export default function App() {
     move(1);
   };
 
-  const fixWithAgent = async (threadTs) => {
+  // ⌘⇧C: a prefilled task in the task system; ⌥⌘⇧C (Mac app): Claude Code.
+  const fixWithAgent = async (threadTs, claude = false) => {
     if (!selected) return;
-    showToast('Opening in Claude Code…');
-    const r = await window.api.fixWithAgent({ key: selected.key, threadTs });
-    showToast(r.ok ? 'Opened a new Claude Code session' : `Couldn’t open Claude Code · ${r.error}`);
+    showToast(claude ? 'Opening in Claude Code…' : 'Creating a task…');
+    const r = await window.api.fixWithAgent({ key: selected.key, threadTs, claude });
+    if (!r.ok) showToast(`Couldn’t hand this to an agent · ${r.error}`);
+    else showToast(claude ? 'Opened a new Claude Code session' : 'Opened a new task for the agent');
+  };
+
+  const signIn = async () => {
+    const r = await window.api.signIn();
+    if (r && !r.ok && r.error !== 'cancelled') showToast(r.error);
+    refresh();
+  };
+
+  const togglePush = async () => {
+    try {
+      if (pushState === 'on') { await push.disable(); showToast('Notifications off on this device'); }
+      else { await push.enable(); showToast('Notifications on for this device'); }
+    } catch (e) { showToast(e.message); }
+    setPushState(await push.state());
   };
 
   const copyLink = async (threadTs) => {
@@ -196,6 +229,8 @@ export default function App() {
       else if (c === 'unread') h.markUnread();
       else if (c === 'open-slack' && h.selected) window.api.openInSlack({ key: h.selected.key });
       else if (c === 'agent' && agentRef.current) agentRef.current();
+      else if (c === 'agent-claude' && agentRef.current) agentRef.current(true);
+      else if (c === 'refresh') window.api.syncNow();
       else if (c === 'copy-link' && copyLinkRef.current) copyLinkRef.current();
       else if (c === 'mute') h.toggleMute();
       else if (c === 'next') h.move(1);
@@ -204,8 +239,20 @@ export default function App() {
       else if (c === 'view-archived') h.setView('archived');
     };
     const off = window.api.on('cmd', onCmd);
+    // The Mac app's menu sends these as 'cmd'; a browser gets them here.
+    const META = { e: 'archive', u: 'unread', a: 'open-slack', c: 'agent', l: 'copy-link', m: 'mute' };
     const onKey = (e) => {
       const t = e.target;
+      if (!isShell && (e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && META[e.key.toLowerCase()]) {
+        e.preventDefault();
+        onCmd(META[e.key.toLowerCase()]);
+        return;
+      }
+      if (!isShell && (e.metaKey || e.ctrlKey) && !e.shiftKey && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+        e.preventDefault();
+        onCmd(e.key === 'ArrowDown' ? 'next' : 'prev');
+        return;
+      }
       const typing = t && (t.tagName === 'TEXTAREA' || t.tagName === 'INPUT' || t.isContentEditable);
       if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
       const h = handlers.current;
@@ -235,12 +282,12 @@ export default function App() {
   const inboxZero = view === 'inbox' && counts.inbox === 0 && status && status.phase === 'live' && !query;
 
   return (
-    <div className="app">
+    <div className={`app${narrow ? (readerOpen && selected ? ' m-reader' : ' m-list') : ''}${isShell ? ' shell' : ''}`}>
       <InboxList
         sections={sections}
         dir={dir}
         selectedKey={selectedKey}
-        onSelect={setSelectedKey}
+        onSelect={(k) => { setSelectedKey(k); setReaderOpen(true); }}
         view={view}
         setView={setView}
         query={query}
@@ -257,9 +304,9 @@ export default function App() {
           <div className="connect-card">
             <div className="connect-text">
               <strong>Hide muted channels</strong>
-              <span>Sign in to Slack once so the inbox can read your mute settings and show images.</span>
+              <span>{isShell ? 'Sign in to Slack once so the inbox can read your mute settings and show images.' : 'Sign in to Slack once from the Mac app so the inbox can read your mute settings and show images.'}</span>
             </div>
-            <button type="button" className="btn primary sm" onClick={async () => { await window.api.signIn(); refresh(); }}>Sign in</button>
+            {isShell && <button type="button" className="btn primary sm" onClick={signIn}>Sign in</button>}
           </div>
         )}
         <div className="footer-row">
@@ -279,8 +326,13 @@ export default function App() {
             <div className="pop-sep" />
             {status && status.webConnected
               ? <button type="button" className="pop-item" onClick={async () => { await window.api.signOut(); refresh(); }}>Disconnect Slack web session</button>
-              : <button type="button" className="pop-item" onClick={async () => { await window.api.signIn(); refresh(); }}>Sign in to Slack…</button>}
-            <button type="button" className="pop-item" onClick={() => window.api.syncNow()}>Refresh now <kbd>⌘R</kbd></button>
+              : isShell && <button type="button" className="pop-item" onClick={signIn}>Sign in to Slack…</button>}
+            {pushState !== 'unsupported' && (
+              <button type="button" className="pop-item" onClick={togglePush} disabled={pushState === 'denied'}>
+                {pushState === 'on' ? 'Turn off notifications on this device' : pushState === 'denied' ? 'Notifications blocked in this browser' : 'Turn on notifications on this device…'}
+              </button>
+            )}
+            <button type="button" className="pop-item" onClick={() => window.api.syncNow()}>Refresh now {isShell && <kbd>⌘R</kbd>}</button>
             <div className="pop-keys">
               <span><kbd>J</kbd><kbd>K</kbd> move</span><span><kbd>⌘⇧E</kbd> archive</span><span><kbd>Z</kbd> undo</span>
               <span><kbd>R</kbd> reply</span><span><kbd>U</kbd> unread</span><span><kbd>⌘⇧A</kbd> open in Slack</span>
@@ -303,6 +355,7 @@ export default function App() {
           onFixWithAgent={fixWithAgent}
           copyLinkRef={copyLinkRef}
           onCopyLink={copyLink}
+          onBack={narrow ? () => setReaderOpen(false) : null}
         />
       ) : (
         <main className="reader empty">

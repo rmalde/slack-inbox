@@ -3,8 +3,9 @@
 // Entry point baked into the installed "Slack Inbox.app" bundle. The bundle
 // itself is a stable, ad-hoc-signed shell (so notification permission
 // stays stable); all real code lives in the source repo. On each launch we
-// pull the latest source, rebuild the renderer, then hand off to the live
-// main process. This is what makes the installed app auto-update without ever
+// pull the latest source, then hand off to the live main process, which is a
+// thin window onto the hosted web app (the UI ships with the server, not
+// here). This is what makes the installed app auto-update without ever
 // rebuilding the bundle.
 
 const path = require('path');
@@ -34,11 +35,6 @@ function update() {
       fs.writeFileSync(stamp, String(want));
     }
   } catch { /* keep existing node_modules */ }
-  try {
-    execFileSync('/usr/local/bin/node', [path.join(REPO, 'node_modules', 'vite', 'bin', 'vite.js'), 'build'], {
-      cwd: REPO, env, timeout: 90000, stdio: 'ignore',
-    });
-  } catch { /* build failed — fall back to existing dist */ }
 }
 
 if (fs.existsSync(SRC_MAIN)) {

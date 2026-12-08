@@ -1,0 +1,8 @@
+node_modules
+dist
+electron
+build
+scripts
+test
+.git
+*.log
