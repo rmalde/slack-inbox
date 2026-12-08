@@ -32,7 +32,7 @@ gcloud run deploy $SERVICE --project=$P --region=$R \
   --min-instances=1 --max-instances=1 --no-cpu-throttling \
   --cpu=1 --memory=1Gi --concurrency=200 --timeout=3600 \
   --add-cloudsql-instances=$SQL \
-  --set-env-vars="IAP_AUDIENCE=/projects/816940909309/locations/$R/services/$SERVICE,INBOX_ORIGINS=$URL,INBOX_ALLOWED_EMAILS=ronak@trajectory.ai,ARCHIVE_ORIGIN=https://personal-tasks-archive-5oc7vjpicq-uw.a.run.app,ARCHIVE_DEVICE_ID=device-slack-cloud,TASK_OWNER_URL=https://personal-tasks-owner-5oc7vjpicq-uw.a.run.app" \
+  --set-env-vars="^|^IAP_AUDIENCE=/projects/816940909309/locations/$R/services/$SERVICE|INBOX_ORIGINS=$URL|INBOX_ALLOWED_EMAILS=ronak@trajectory.ai,$RUNTIME_SA|ARCHIVE_ORIGIN=https://personal-tasks-archive-5oc7vjpicq-uw.a.run.app|ARCHIVE_DEVICE_ID=device-slack-cloud|TASK_OWNER_URL=https://personal-tasks-owner-5oc7vjpicq-uw.a.run.app" \
   --set-secrets="DATABASE_URL=slack-inbox-database-url:latest,SLACK_USER_TOKEN=slack-inbox-user-token:latest,SLACK_APP_TOKEN=slack-inbox-app-token:latest,VAPID_KEYS=slack-inbox-vapid-keys:latest,ARCHIVE_DEVICE_KEY=slack-inbox-archive-device-key:latest,OPENROUTER_API_KEY=OPENROUTER_API_KEY:latest"
 
 echo "Deployed $URL ($DIGEST)"

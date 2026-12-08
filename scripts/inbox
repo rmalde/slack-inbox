@@ -1,0 +1,94 @@
+#!/usr/bin/env node
+'use strict';
+
+// Command-line access to the cloud Slack Inbox for agents (Codex, Claude Code).
+// Authenticates through IAP as a service account: gcloud's signed-in user asks
+// IAM to sign a short-lived JWT for INBOX_SA (needs Service Account Token
+// Creator on it). Output is JSON.
+//
+//   inbox list [--state inbox|archived|all] [--section you|channel] [--limit N]
+//   inbox show KEY
+//   inbox messages KEY
+//   inbox archive KEY...      inbox unarchive KEY...
+//   inbox send KEY TEXT
+//   inbox link KEY
+
+const { execFileSync } = require('child_process');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const URL_ = (process.env.INBOX_URL || 'https://slack-inbox-816940909309.us-west1.run.app').replace(/\/$/, '');
+const SA = process.env.INBOX_SA || 'personal-tasks-owner@ronak-personal-secrets.iam.gserviceaccount.com';
+const CACHE = path.join(os.homedir(), '.cache', 'slack-inbox', 'iap-jwt.json');
+const TTL = 3600;
+
+function die(msg) { process.stderr.write(msg + '\n'); process.exit(1); }
+
+async function jwt() {
+  const now = Math.floor(Date.now() / 1000);
+  try {
+    const c = JSON.parse(fs.readFileSync(CACHE, 'utf8'));
+    if (c.sa === SA && c.url === URL_ && c.exp - now > 120) return c.jwt;
+  } catch { /* no cache */ }
+  let access;
+  try { access = execFileSync('gcloud', ['auth', 'print-access-token'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim(); } catch (e) { die('gcloud auth print-access-token failed: ' + String(e.stderr || e.message).trim()); }
+  const exp = now + TTL;
+  const payload = JSON.stringify({ iss: SA, sub: SA, aud: URL_ + '/*', iat: now, exp });
+  const res = await fetch(`https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/${encodeURIComponent(SA)}:signJwt`, {
+    method: 'POST', headers: { Authorization: 'Bearer ' + access, 'Content-Type': 'application/json' }, body: JSON.stringify({ payload }),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok || !body.signedJwt) die(`signJwt for ${SA} failed: ${res.status} ${body.error ? body.error.message : ''}`);
+  fs.mkdirSync(path.dirname(CACHE), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(CACHE, JSON.stringify({ sa: SA, url: URL_, exp, jwt: body.signedJwt }), { mode: 0o600 });
+  return body.signedJwt;
+}
+
+async function call(method, route, body) {
+  const headers = { Authorization: 'Bearer ' + await jwt() };
+  if (method !== 'GET') { headers['x-inbox'] = '1'; headers['Content-Type'] = 'application/json'; }
+  const res = await fetch(URL_ + route, { method, headers, body: body ? JSON.stringify(body) : undefined });
+  const text = await res.text();
+  let out;
+  try { out = JSON.parse(text); } catch { die(`${res.status} ${text.slice(0, 300)}`); }
+  if (!res.ok) die(`${res.status} ${JSON.stringify(out)}`);
+  return out;
+}
+
+function flags(args) {
+  const out = {};
+  for (let i = 0; i < args.length; i++) {
+    const m = /^--([a-z]+)$/.exec(args[i]);
+    if (!m || args[i + 1] === undefined) die(`bad argument ${args[i]}`);
+    out[m[1]] = args[++i];
+  }
+  return out;
+}
+
+const enc = encodeURIComponent;
+
+async function main() {
+  const [cmd, ...rest] = process.argv.slice(2);
+  const need = (n) => { if (rest.length < n) die(`usage: inbox ${cmd} ...`); };
+  let out;
+  switch (cmd) {
+    case 'list': {
+      const f = flags(rest);
+      const q = new URLSearchParams({ state: f.state || 'inbox', limit: f.limit || '500' });
+      if (f.section) q.set('section', f.section);
+      out = await call('GET', '/api/items?' + q);
+      break;
+    }
+    case 'show': need(1); out = await call('GET', '/api/items/' + enc(rest[0])); break;
+    case 'messages': need(1); out = await call('GET', `/api/items/${enc(rest[0])}/messages`); delete out.users; break;
+    case 'archive': case 'unarchive': need(1); out = await call('POST', '/api/items/' + cmd, { keys: rest }); break;
+    case 'send': need(2); out = await call('POST', '/api/items/send', { key: rest[0], text: rest.slice(1).join(' ') }); break;
+    case 'link': need(1); out = await call('POST', '/api/items/link', { key: rest[0] }); break;
+    default:
+      die('usage: inbox list|show|messages|archive|unarchive|send|link (see the header of scripts/inbox)');
+  }
+  process.stdout.write(JSON.stringify(out, null, 2) + '\n');
+}
+
+main().catch((e) => die(e.message));

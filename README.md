@@ -112,6 +112,19 @@ need the header `x-inbox: 1`.
 Keys look like `C123:1712345678.123456` (thread), `D123:dm` (DM) or
 `C123:ch` (a channel's new posts).
 
+From a terminal or an agent session, `scripts/inbox` wraps these calls:
+
+```bash
+scripts/inbox list --section you      # also --state archived|all, --limit N
+scripts/inbox messages 'D123:dm'
+scripts/inbox archive 'C123:1712345678.123456' 'D123:dm'
+```
+
+It signs a short-lived IAP JWT for the agent service account
+(`INBOX_SA`, default `personal-tasks-owner@…`) with your gcloud login, which
+needs Service Account Token Creator on that account. The JWT is cached in
+`~/.cache/slack-inbox/` for an hour.
+
 ## Archive sync
 
 The server is an enrolled archive-sync device of the personal task system
