@@ -38,7 +38,7 @@ function Files({ files, webConnected, ctx }) {
           return (
             <button type="button" key={f.id} className="file-img" onClick={() => ctx.openExternal(f.permalink)}
               style={{ aspectRatio: f.w && f.h ? `${f.w} / ${f.h}` : undefined, maxWidth: ratio > 1.2 ? 260 : 420 }}>
-              <img src={`slackfile://f/${encodeURIComponent(f.thumb)}`} alt={f.name} loading="lazy" draggable={false} />
+              <img src={`/api/file?url=${encodeURIComponent(f.thumb)}`} alt={f.name} loading="lazy" draggable={false} />
             </button>
           );
         }
@@ -268,9 +268,11 @@ function ThreadPanel({ channel, threadTs, dir, ctx, onClose, title }) {
   useEffect(() => {
     setMessages(null);
     load();
-    const t = setInterval(load, 8000);
-    return () => clearInterval(t);
-  }, [load]);
+    // Slack pushes new messages to the server, which tells open readers.
+    return window.api.on('conversation', (e) => {
+      if (e && (e.channel === '*' || (e.channel === channel && (!e.threadTs || e.threadTs === threadTs)))) load();
+    });
+  }, [load]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const react = useReactions(setMessages, channel);
   const send = async (text) => {
@@ -300,7 +302,7 @@ function ThreadPanel({ channel, threadTs, dir, ctx, onClose, title }) {
   );
 }
 
-export default function Reader({ item, dir, webConnected, onArchive, onUnread, onToggleMute, onFixWithAgent, agentRef, onCopyLink, copyLinkRef, composerRef, onAfterSend }) {
+export default function Reader({ item, dir, webConnected, onArchive, onUnread, onToggleMute, onFixWithAgent, agentRef, onCopyLink, copyLinkRef, composerRef, onAfterSend, onBack }) {
   const [messages, setMessages] = useState(null);
   const [error, setError] = useState(null);
   const [panel, setPanel] = useState(null); // { threadTs } of an open side thread
@@ -322,6 +324,8 @@ export default function Reader({ item, dir, webConnected, onArchive, onUnread, o
   }, [key, conv, channel]);
   const loadRef = useRef(load);
   loadRef.current = load;
+  const convRef = useRef(conv);
+  convRef.current = conv;
 
   // Reset when switching rows; snapshot unread state before opening clears it.
   useEffect(() => {
@@ -332,13 +336,18 @@ export default function Reader({ item, dir, webConnected, onArchive, onUnread, o
     snap.current = item ? { unread: item.unread, openedTs: item.openedTs, newCount: item.newCount, firstUnreadTs: item.firstUnreadTs } : null;
     boundary.current = undefined;
     load();
-    const t = setInterval(() => loadRef.current(), 8000);
-    return () => clearInterval(t);
+    // Refresh when Slack pushes a message in this conversation (no polling).
+    // In conversation mode every message in the channel counts.
+    return window.api.on('conversation', (e) => {
+      if (!e || (e.channel !== '*' && e.channel !== channel)) return;
+      if (e.channel !== '*' && item.kind === 'thread' && !convRef.current && e.threadTs !== threadTs) return;
+      loadRef.current();
+    });
   }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { if (key) load(); }, [lastTs]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Entering/leaving conversation mode swaps the message source (the 8s
+  // Entering/leaving conversation mode swaps the message source (the push
   // refresh above always calls the current loader through loadRef).
   const firstConv = useRef(true);
   useEffect(() => {
@@ -355,8 +364,8 @@ export default function Reader({ item, dir, webConnected, onArchive, onUnread, o
   };
   const backToThread = () => { setConv(false); setPanel(null); };
   // ⌘⇧C / the button: hand the open side-panel thread if there is one,
-  // otherwise this row, to Claude Code.
-  const fixWithAgent = () => onFixWithAgent(panel ? panel.threadTs : null);
+  // otherwise this row, to an agent (a task; ⌥⌘⇧C in the Mac app: Claude Code).
+  const fixWithAgent = (claude) => onFixWithAgent(panel ? panel.threadTs : null, claude === true);
   if (agentRef) agentRef.current = fixWithAgent;
   if (copyLinkRef) copyLinkRef.current = () => onCopyLink(panel ? panel.threadTs : null);
 
@@ -401,6 +410,9 @@ export default function Reader({ item, dir, webConnected, onArchive, onUnread, o
         <header className="reader-header">
           <div className="drag" />
           <div className="reader-title">
+            {onBack && !conv && (
+              <button type="button" className="tool back" onClick={onBack} title="Back to inbox"><ChevronIcon size={14} /> Inbox</button>
+            )}
             {conv && (
               <button type="button" className="tool back" onClick={backToThread} title="Back to thread (esc)"><ChevronIcon size={14} /> Thread</button>
             )}
@@ -420,7 +432,7 @@ export default function Reader({ item, dir, webConnected, onArchive, onUnread, o
             <button type="button" className="tool" onClick={onToggleMute} title={item.muted ? 'Unmute (⌘⇧M)' : 'Mute & hide, here and in Slack (⌘⇧M)'}>
               {item.muted ? <BellIcon /> : <MuteIcon />}
             </button>
-            <button type="button" className="tool agent" onClick={fixWithAgent} title="Fix with agent: open in Claude Code (⌘⇧C)"><SparkleIcon /> <span>Fix with agent</span></button>
+            <button type="button" className="tool agent" onClick={fixWithAgent} title="Fix with agent: create a task for it (⌘⇧C)"><SparkleIcon /> <span>Fix with agent</span></button>
             <button type="button" className="tool" onClick={() => ctx.openInSlack()} title="Open thread in Slack (⌘⇧A)"><ExternalIcon /></button>
             <button type="button" className="tool" onClick={onUnread} title="Mark unread (u)"><UnreadIcon /></button>
             <button type="button" className="tool primary" onClick={onArchive} title={item.archived ? 'Move to Inbox (⌘⇧E)' : 'Archive (⌘⇧E)'}>

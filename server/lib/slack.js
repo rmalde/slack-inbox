@@ -1,6 +1,7 @@
 'use strict';
 
-// Thin Slack Web API client on Ronak's user token (xoxp, ~/.config/slack-user-token).
+// Thin Slack Web API client on Ronak's user token (xoxp): SLACK_USER_TOKEN in
+// the cloud, ~/.config/slack-user-token for local runs.
 // Posts made with a user token render as plain "Ronak" — no "Sent using" footer
 // (see ~/tech/slack-send). Handles 429s by honoring Retry-After.
 
@@ -14,6 +15,7 @@ const API = 'https://slack.com/api/';
 let token = null;
 function getToken() {
   if (token) return token;
+  if (process.env.SLACK_USER_TOKEN) { token = process.env.SLACK_USER_TOKEN.trim(); return token; }
   try { token = fs.readFileSync(TOKEN_PATH, 'utf8').trim(); } catch { token = null; }
   return token;
 }
@@ -22,7 +24,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function call(method, params = {}, { post = false, attempt = 0 } = {}) {
   const t = getToken();
-  if (!t) throw new Error(`No Slack token at ${TOKEN_PATH}`);
+  if (!t) throw new Error('No Slack user token (SLACK_USER_TOKEN)');
   let res;
   if (post) {
     res = await fetch(API + method, {

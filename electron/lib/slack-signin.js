@@ -1,12 +1,11 @@
 'use strict';
 
-// Slack's *web client* session (xoxc token + `d` cookie), obtained by signing in
-// to app.slack.com once inside this app. The public user token can't read mute
-// settings (users.prefs.get needs the legacy `read` scope) or private files
-// (no files:read), but the web session can. Everything else uses the xoxp token.
-//
-// The xoxc token is cached in userData (chmod 600); the `d` cookie lives in the
-// persistent Electron partition, so sign-in is a one-time step.
+// One-time capture of Slack's *web client* session (xoxc token + `d` cookie)
+// for the server. The public user token can't read mute settings
+// (users.prefs.get needs the legacy `read` scope) or private files, but the web
+// session can. The Mac app opens a real Slack sign-in window, reads the token
+// and cookie, and hands both to the server (POST /api/session), which keeps
+// them; nothing is stored here beyond Slack's own cookie in this partition.
 
 const fs = require('fs');
 const path = require('path');
@@ -15,22 +14,17 @@ const { BrowserWindow, session } = require('electron');
 const PARTITION = 'persist:slack-web';
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
 
-class WebSession {
-  constructor(userData, teamId) {
-    this.file = path.join(userData, 'web-session.json');
-    this.teamId = teamId;
+class SlackSignIn {
+  constructor(userData) {
+    // Token cached by the old desktop app; reused once so no new sign-in is needed.
+    this.legacyFile = path.join(userData, 'web-session.json');
     this.token = null;
-    try { this.token = JSON.parse(fs.readFileSync(this.file, 'utf8')).token || null; } catch { /* none yet */ }
     this.ses = session.fromPartition(PARTITION);
     this.ses.setUserAgent(UA);
     this.win = null;
   }
 
   get connected() { return !!this.token; }
-
-  _save() {
-    fs.writeFileSync(this.file, JSON.stringify({ token: this.token }), { mode: 0o600 });
-  }
 
   async _cookieHeader() {
     const cookies = await this.ses.cookies.get({ domain: 'slack.com' });
@@ -78,7 +72,6 @@ class WebSession {
   _adopt(tok) {
     if (!tok || !tok.startsWith('xoxc-')) return false;
     this.token = tok;
-    this._save();
     return true;
   }
 
@@ -141,68 +134,24 @@ class WebSession {
     return this._pending;
   }
 
-  signOut() {
-    this.token = null;
-    try { fs.unlinkSync(this.file); } catch { /* already gone */ }
-    return this.ses.clearStorageData();
-  }
-
-  async call(method, params = {}) {
-    if (!this.token) throw new Error('web session not connected');
-    const cookie = await this._cookieHeader();
-    if (!cookie) { this.token = null; throw new Error('web session expired'); }
-    const body = new URLSearchParams({ token: this.token, ...params });
-    const res = await fetch(`https://slack.com/api/${method}`, {
-      method: 'POST',
-      headers: { Cookie: cookie, 'User-Agent': UA, 'Content-Type': 'application/x-www-form-urlencoded' },
-      body,
-    });
-    const json = await res.json();
-    if (!json.ok) {
-      if (json.error === 'invalid_auth' || json.error === 'not_authed') { this.token = null; try { fs.unlinkSync(this.file); } catch { /* */ } }
-      const err = new Error(`${method}: ${json.error}`);
-      err.slack = json.error;
-      throw err;
+  // Resolves with { token, cookie } for the server, or null if cancelled.
+  async capture({ teamId, domain } = {}) {
+    if (!this.token) {
+      try { this._adopt(JSON.parse(fs.readFileSync(this.legacyFile, 'utf8')).token); } catch { /* none */ }
     }
-    return json;
+    const cookie = this.token && await this._cookieHeader();
+    if (this.token && cookie) return { token: this.token, cookie };
+    const ok = await this.signIn(teamId, domain);
+    const after = ok && await this._cookieHeader();
+    return ok && after ? { token: this.token, cookie: after } : null;
   }
 
-  // Channel ids muted in Slack. Newer workspaces keep this inside
-  // all_notifications_prefs; older ones in a comma-separated muted_channels.
-  async mutedChannels() {
-    const r = await this.call('users.prefs.get');
-    const prefs = r.prefs || {};
-    const muted = new Set();
-    if (prefs.muted_channels) for (const id of String(prefs.muted_channels).split(',')) if (id) muted.add(id);
-    try {
-      const all = typeof prefs.all_notifications_prefs === 'string'
-        ? JSON.parse(prefs.all_notifications_prefs) : (prefs.all_notifications_prefs || {});
-      for (const [id, p] of Object.entries(all.channels || {})) {
-        if (p && p.muted) muted.add(id);
-        else if (p && p.muted === false) muted.delete(id);
-      }
-    } catch { /* malformed pref — keep what we have */ }
-    return [...muted];
-  }
-
-  // Same switch as Slack's "Mute conversation" (per-channel notification pref).
-  setMuted(channel, muted) {
-    return this.call('users.prefs.setNotifications', { name: 'muted', value: muted ? 'true' : 'false', global: 'false', channel_id: channel });
-  }
-
-  async customEmoji() {
-    const r = await this.call('emoji.list');
-    return r.emoji || {};
-  }
-
-  // Authenticated fetch of a private Slack file (images in messages).
-  async fetchFile(url) {
-    const cookie = await this._cookieHeader();
-    const headers = { 'User-Agent': UA };
-    if (cookie) headers.Cookie = cookie;
-    if (this.token) headers.Authorization = `Bearer ${this.token}`;
-    return fetch(url, { headers });
+  // The server rejected what we sent (expired): forget it and sign in again next time.
+  forget() {
+    this.token = null;
+    try { fs.unlinkSync(this.legacyFile); } catch { /* already gone */ }
+    return this.ses.clearStorageData();
   }
 }
 
-module.exports = { WebSession };
+module.exports = { SlackSignIn };

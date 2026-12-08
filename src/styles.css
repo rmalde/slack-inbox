@@ -406,3 +406,26 @@ kbd {
 @media (max-width: 980px) {
   :root { --list-w: 312px; }
 }
+
+/* ---------- web (outside the Mac app's translucent window) ---------- */
+
+html:not(.shell) body { background: var(--reader-bg); }
+html:not(.shell) .list-header { padding-left: 12px; }
+.app { padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
+
+/* ---------- phone: one pane at a time ---------- */
+
+@media (max-width: 700px) {
+  .app { grid-template-columns: 1fr; grid-template-areas: "list" "foot"; }
+  .app.m-list .reader { display: none; }
+  .app.m-reader { grid-template-rows: 1fr; grid-template-areas: "reader"; }
+  .app.m-reader .list-pane, .app.m-reader .list-footer { display: none; }
+  .list-pane, .list-footer { border-right: 0; }
+  .list-footer { padding-bottom: env(safe-area-inset-bottom); }
+  .reader-header { padding: 0 6px 0 12px; gap: 6px; }
+  .reader-sub, .tool.agent span, .tool.primary span, .tool kbd, .toast kbd, .pop-keys { display: none; }
+  .composer-wrap { padding: 0 10px calc(10px + env(safe-area-inset-bottom)); }
+  .composer textarea { font-size: 16px; }
+  .thread-panel { position: absolute; inset: 0; width: auto; z-index: 5; }
+  .title-link { max-width: none; }
+}

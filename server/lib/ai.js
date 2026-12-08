@@ -21,6 +21,7 @@ const TRIAGE_MODEL = 'anthropic/claude-haiku-4.5';
 let cachedKey;
 function getKey() {
   if (cachedKey !== undefined) return cachedKey;
+  if (process.env.OPENROUTER_API_KEY) { cachedKey = process.env.OPENROUTER_API_KEY.trim(); return cachedKey; }
   const support = path.join(os.homedir(), 'Library', 'Application Support');
   for (const d of ['Slack Inbox', 'Messages Inbox']) {
     try {
@@ -28,7 +29,7 @@ function getKey() {
       if (k) { cachedKey = k; return cachedKey; }
     } catch { /* missing */ }
   }
-  cachedKey = process.env.OPENROUTER_API_KEY || null;
+  cachedKey = null;
   return cachedKey;
 }
 const hasKey = () => !!getKey();

@@ -2,11 +2,11 @@
 
 // Turns Slack into inbox items and keeps them current.
 //
-// Discovery is via search.messages: one call returns every new message in the
-// workspace — top-level posts AND thread replies, across channels and DMs —
-// sorted newest first. That's far cheaper than polling history on 100+
-// channels, and it's the only API that surfaces thread replies without the web
-// client's private thread-subscription endpoints.
+// Live messages arrive pushed over Socket Mode (server/lib/socket-mode.js →
+// ingestEvent). search.messages is only the catch-up path: one call returns
+// every message in the workspace since a timestamp — top-level posts AND thread
+// replies, across channels and DMs — so it fills the gap after a reconnect, on
+// the first run, and in a slow safety sweep.
 //
 // Which messages make an item (mirrors what Slack would actually notify):
 //   DMs / group DMs ......... everything (group DMs respect mute)
@@ -136,6 +136,36 @@ class Sync {
   }
 
   // ---- normalization -----------------------------------------------------
+
+  // A Socket Mode `message` event → the same shape fromSearch() gives, or null
+  // for edits, deletions and membership noise.
+  fromEvent(ev) {
+    if (!ev || ev.type !== 'message' || !ev.channel || !ev.ts) return null;
+    if (ev.subtype && !['bot_message', 'thread_broadcast', 'file_share', 'me_message'].includes(ev.subtype)) return null;
+    const thread = ev.thread_ts || null;
+    return {
+      channel: ev.channel,
+      ts: ev.ts,
+      user: ev.user || null,
+      botName: ev.username || (ev.bot_profile && ev.bot_profile.name) || null,
+      text: plainOf(ev),
+      tagBlob: `${ev.text || ''} ${ev.attachments ? JSON.stringify(ev.attachments) : ''} ${ev.blocks ? JSON.stringify(ev.blocks) : ''}`,
+      threadTs: thread,
+      isReply: !!thread && thread !== ev.ts,
+    };
+  }
+
+  // One pushed message. Unknown conversations (a brand-new DM) are looked up
+  // first so the row lands in the right section.
+  async ingestEvent(ev) {
+    const n = this.fromEvent(ev);
+    if (!n) return false;
+    if (!this.dir.convs[n.channel]) await this.dir.ensureConv(n.channel);
+    const changed = this.ingest([n]);
+    if (ts(n.ts) > ts(this.store.meta.highWater)) this.store.mutate((d) => { d.meta.highWater = n.ts; });
+    this.status.lastEventAt = Date.now();
+    return changed;
+  }
 
   fromSearch(m) {
     const thread = threadOfPermalink(m.permalink);
