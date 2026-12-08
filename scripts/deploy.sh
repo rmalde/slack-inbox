@@ -1,7 +1,9 @@
 #!/bin/bash
 # Build the image with Cloud Build and deploy the slack-inbox Cloud Run service.
-# One always-on instance (min = max = 1, CPU always allocated): it holds the
-# Slack Socket Mode connection and is the inbox's only writer.
+# Exactly one always-on instance (manual scaling, CPU always allocated): it
+# holds the Slack Socket Mode connection and is the inbox's only writer. Use the
+# service-level --scaling, not --min-instances: a revision-level minimum keeps
+# every old revision's instance running too, each with its own socket and store.
 set -euo pipefail
 
 P=ronak-personal-secrets
@@ -29,7 +31,7 @@ gcloud run deploy $SERVICE --project=$P --region=$R \
   --image="${IMAGE%:*}@$DIGEST" \
   --service-account=$RUNTIME_SA \
   --iap --no-allow-unauthenticated \
-  --min-instances=1 --max-instances=1 --no-cpu-throttling \
+  --scaling=1 --no-cpu-throttling \
   --cpu=1 --memory=1Gi --concurrency=200 --timeout=3600 \
   --add-cloudsql-instances=$SQL \
   --set-env-vars="^|^IAP_AUDIENCE=/projects/816940909309/locations/$R/services/$SERVICE|INBOX_ORIGINS=$URL|INBOX_ALLOWED_EMAILS=ronak@trajectory.ai,$RUNTIME_SA|ARCHIVE_ORIGIN=https://personal-tasks-archive-5oc7vjpicq-uw.a.run.app|ARCHIVE_DEVICE_ID=device-slack-cloud|TASK_OWNER_URL=https://personal-tasks-owner-5oc7vjpicq-uw.a.run.app" \

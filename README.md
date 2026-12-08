@@ -141,7 +141,7 @@ timer stops.
 npm install
 npm run dev        # server (node --watch) + Vite, UI on :5173 proxying /api to :8080
 npm test           # unit tests (PGlite for the Postgres store)
-./scripts/deploy.sh  # Cloud Build image → Cloud Run (min = max = 1 instance)
+./scripts/deploy.sh  # Cloud Build image → Cloud Run (manual scaling, one instance)
 npm run make-app   # installs /Applications/Slack Inbox.app (the Mac shell)
 ```
 
