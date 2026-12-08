@@ -24,7 +24,8 @@ const ORIGIN = URL_.origin;
 // Google's sign-in refuses browsers that announce themselves as Electron.
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
 // IAP's sign-in happens in this window: Google accounts pages may load here too.
-const signInHost = (h) => h === 'accounts.google.com' || h === 'accounts.youtube.com' || h.endsWith('.google.com');
+// Google sign-in plus IAP's OAuth callback (iap.googleapis.com).
+const signInHost = (h) => h === 'iap.googleapis.com' || h === 'accounts.youtube.com' || h === 'google.com' || h.endsWith('.google.com');
 
 let win = null;
 let slackSignIn = null;

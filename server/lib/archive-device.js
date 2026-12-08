@@ -210,6 +210,7 @@ class ArchiveDevice {
     } catch (e) {
       this.status.error = e.message;
       this.log('archive gesture', e.message);
+      this.kick(); // the next full pass uploads what this gesture could not
     }
   }
 
@@ -333,19 +334,23 @@ class ArchiveDevice {
     }
   }
 
-  // Passes on a timer only while another Slack device for this workspace is
-  // still enrolled (begin's `peers`). One pass at start-up always runs.
+  // Passes on a timer while another Slack device for this workspace is still
+  // enrolled (begin's `peers`) or the last pass failed. One pass at start-up
+  // always runs.
   start() {
+    if (this._running) return;
+    this._running = true;
     const loop = async () => {
       await this.reconcile();
-      if (this.status.peers === 0 && !this.status.error) { this.log('archive sync: no other devices, timer stopped'); this._timer = null; return; }
-      this._timer = setTimeout(loop, this.intervalMs);
+      if (this.status.peers === 0 && !this.status.error) { this.log('archive sync: no other devices, timer stopped'); this._running = false; return; }
+      setTimeout(loop, this.intervalMs);
     };
     loop();
   }
 
-  // An archive/mute may need the timer again (e.g. right after enrollment).
-  kick() { if (!this._timer) this.start(); }
+  // A gesture that failed to reach the task system (or a new enrollment)
+  // needs passes again until one succeeds.
+  kick() { this.start(); }
 }
 
 module.exports = { ArchiveDevice, decide, compare, normalize, digestOf, KEY_RE };

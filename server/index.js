@@ -202,7 +202,10 @@ async function readBody(req, limit = 1 << 20) {
   if ((req.headers['content-type'] || '').split(';')[0].trim() !== 'application/json') { const e = new Error('JSON_REQUIRED'); e.status = 415; throw e; }
   const chunks = []; let size = 0;
   for await (const c of req) { size += c.length; if (size > limit) { const e = new Error('BODY_TOO_LARGE'); e.status = 413; throw e; } chunks.push(c); }
-  try { return JSON.parse(Buffer.concat(chunks).toString('utf8') || 'null'); } catch { const e = new Error('INVALID_JSON'); e.status = 400; throw e; }
+  let body;
+  try { body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); } catch { const e = new Error('INVALID_JSON'); e.status = 400; throw e; }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) { const e = new Error('JSON_OBJECT_REQUIRED'); e.status = 400; throw e; }
+  return body;
 }
 
 const keyList = (keys) => {
@@ -417,7 +420,7 @@ route('POST', /^\/api\/presence$/, async (req) => {
   return { ok: true };
 });
 
-// Agents: read and archive rows (docs/API.md).
+// Agents: read and archive rows (README, "Data and API").
 route('GET', /^\/api\/items$/, (req) => {
   const q = new URL(req.url, 'http://x').searchParams;
   const state = q.get('state') || 'inbox';
@@ -486,7 +489,8 @@ function refreshMutesSoon() {
 
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.woff2': 'font/woff2' };
 function serveStatic(req, res) {
-  const u = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+  let u;
+  try { u = decodeURIComponent(new URL(req.url, 'http://x').pathname); } catch { u = '/'; }
   let file = path.normalize(path.join(DIST, u));
   if (!file.startsWith(DIST) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(DIST, 'index.html');
   const ext = path.extname(file);
@@ -571,19 +575,21 @@ async function main() {
   createServer(authenticate).listen(PORT, () => log(`listening on ${PORT}`));
 
   const pool = new Pool({ connectionString: env.DATABASE_URL, max: 8 });
-  store = await PgStore.load(pool, log);
-  dir = new Directory(await store.getKv('directory'), (snap) => store.setKv('directory', snap));
-  web = new WebSession({ load: () => store.getKv('websession'), save: (v) => store.setKv('websession', v) });
+  // `store` is published last: requests answer 503 until everything exists.
+  const loaded = await PgStore.load(pool, log);
+  dir = new Directory(await loaded.getKv('directory'), (snap) => loaded.setKv('directory', snap));
+  web = new WebSession({ load: () => loaded.getKv('websession'), save: (v) => loaded.setKv('websession', v) });
   await web.init();
   notifier = new Notifier({ pool, vapid: env.VAPID_KEYS ? JSON.parse(env.VAPID_KEYS) : null, log });
-  sync = new Sync({ store, dir, onChange: changed, onNotify: notify, log });
-  brain = new Brain({ store, dir, sync, view: viewItem, visible, onChange: changed, log });
+  sync = new Sync({ store: loaded, dir, onChange: changed, onNotify: notify, log });
+  brain = new Brain({ store: loaded, dir, sync, view: viewItem, visible, onChange: changed, log });
   if (env.ARCHIVE_ORIGIN && env.ARCHIVE_DEVICE_ID && env.ARCHIVE_DEVICE_KEY) {
     archive = new ArchiveDevice({
-      store, pool, origin: env.ARCHIVE_ORIGIN, deviceId: env.ARCHIVE_DEVICE_ID, privateKeyPem: env.ARCHIVE_DEVICE_KEY,
+      store: loaded, pool, origin: env.ARCHIVE_ORIGIN, deviceId: env.ARCHIVE_DEVICE_ID, privateKeyPem: env.ARCHIVE_DEVICE_KEY,
       idToken, log, onApplied: () => changed(),
     });
   }
+  store = loaded;
   startSlack();
 }
 

@@ -34,7 +34,9 @@ async function call(method, path, body) {
   } catch (e) { reauth(); throw e; }
   if (res.status === 401) { reauth(); throw new Error('signed out'); }
   const ct = res.headers.get('content-type') || '';
-  if (!ct.includes('application/json')) { reauth(); throw new Error(`HTTP ${res.status}`); }
+  // Cloud Run answers HTML 5xx while a revision starts: retry later, keep the page.
+  // Other non-JSON answers mean IAP wants a fresh sign-in.
+  if (!ct.includes('application/json')) { if (res.status < 500) reauth(); throw new Error(`HTTP ${res.status}`); }
   const data = await res.json();
   if (!res.ok) return { ok: false, error: data.error || `HTTP ${res.status}` };
   return data;
