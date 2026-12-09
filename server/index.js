@@ -25,6 +25,7 @@ const { WebSession } = require('./lib/websession');
 const { SocketMode } = require('./lib/socket-mode');
 const { Notifier } = require('./lib/push');
 const { ArchiveDevice } = require('./lib/archive-device');
+const { Forwarder } = require('./lib/forward');
 const { createAuth } = require('./lib/auth');
 const agent = require('./lib/agent');
 
@@ -35,7 +36,7 @@ const MUTES_EVERY_MS = 15 * 60e3;
 const SWEEP_EVERY_MS = 30 * 60e3;
 const log = (...a) => console.log('[slack-inbox]', ...a);
 
-let store; let dir; let sync; let brain; let web; let socket; let notifier; let archive;
+let store; let dir; let sync; let brain; let web; let socket; let notifier; let archive; let forwarder;
 let customEmoji = {};
 
 // ---- view model ----------------------------------------------------------------
@@ -228,6 +229,7 @@ function statusPayload() {
     archiveSync: archive ? { lastPassAt: archive.status.lastPassAt, peers: archive.status.peers, error: archive.status.error } : null,
     vapidKey: notifier.publicKey,
     taskOwnerUrl: env.TASK_OWNER_URL || null,
+    taskForward: forwarder ? forwarder.stats : null,
   };
 }
 
@@ -581,7 +583,14 @@ async function main() {
   web = new WebSession({ load: () => loaded.getKv('websession'), save: (v) => loaded.setKv('websession', v) });
   await web.init();
   notifier = new Notifier({ pool, vapid: env.VAPID_KEYS ? JSON.parse(env.VAPID_KEYS) : null, log });
-  sync = new Sync({ store: loaded, dir, onChange: changed, onNotify: notify, log });
+  if (env.TASKS_FORWARD_URL && env.TASKS_FORWARD_TOKEN) {
+    forwarder = new Forwarder({
+      url: env.TASKS_FORWARD_URL, token: env.TASKS_FORWARD_TOKEN, idToken, log,
+      meta: () => loaded.meta,
+      names: { user: (id) => dir.userName(id), channel: (id) => dir.convTitle(id, loaded.meta.me) },
+    });
+  }
+  sync = new Sync({ store: loaded, dir, onChange: changed, onNotify: notify, onMessage: forwarder ? (n) => forwarder.push(n) : null, log });
   brain = new Brain({ store: loaded, dir, sync, view: viewItem, visible, onChange: changed, log });
   if (env.ARCHIVE_ORIGIN && env.ARCHIVE_DEVICE_ID && env.ARCHIVE_DEVICE_KEY) {
     archive = new ArchiveDevice({
