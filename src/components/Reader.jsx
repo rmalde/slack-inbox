@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import Avatar from './Avatar';
 import { Mrkdwn, Emoji, plain } from '../lib/mrkdwn';
 import { msgTime, dayLabel, dayKey, fullTime } from '../lib/format';
+import { cached, freshFor, fetchInto, itemKey, threadKey, convKey } from '../lib/msgcache';
 import { ArchiveIcon, UnreadIcon, ExternalIcon, MuteIcon, BellIcon, SendIcon, ThreadIcon, FileIcon, HashIcon, LockIcon, CloseIcon, ChevronIcon, SparkleIcon } from './Icons';
 
 const QUICK = ['+1', 'white_check_mark', 'eyes', 'heart', 'joy', 'pray'];
@@ -294,12 +295,12 @@ function ThreadPanel({ channel, threadTs, dir, ctx, onClose, title }) {
   const { scrollRef, onScroll, stick } = useThreadScroll(shown, tkey);
 
   const load = useCallback(async () => {
-    const r = await window.api.threadMessages({ channel, threadTs });
+    const r = await fetchInto(threadKey(channel, threadTs), () => window.api.threadMessages({ channel, threadTs }));
     if (r.ok) { setMessages(r.messages); setError(null); } else setError(r.error);
   }, [channel, threadTs]);
 
   useEffect(() => {
-    setMessages(null);
+    setMessages(cached(threadKey(channel, threadTs)));
     load();
     // Slack pushes new messages to the server, which tells open readers.
     return window.api.on('conversation', (e) => {
@@ -354,12 +355,16 @@ export default function Reader({ item, dir, webConnected, onArchive, onUnread, o
   const shown = outbox.merge(messages);
   const { scrollRef, onScroll, stick } = useThreadScroll(shown, `${key}|${conv}`, conv ? threadTs : null);
 
+  const current = useRef(null);
   const load = useCallback(async () => {
     if (!key) return;
-    const r = conv ? await window.api.channelMessages({ channel }) : await window.api.messages(key);
+    const ck = conv ? convKey(channel) : itemKey(key);
+    const r = await fetchInto(ck, () => (conv ? window.api.channelMessages({ channel }) : window.api.messages(key)));
+    if (current.current !== ck) return; // switched rows meanwhile
     if (r.ok) { setMessages(r.messages); setError(null); }
     else setError(r.error);
   }, [key, conv, channel]);
+  current.current = key ? (conv ? convKey(channel) : itemKey(key)) : null;
   const loadRef = useRef(load);
   loadRef.current = load;
   const convRef = useRef(conv);
@@ -367,7 +372,10 @@ export default function Reader({ item, dir, webConnected, onArchive, onUnread, o
 
   // Reset when switching rows; snapshot unread state before opening clears it.
   useEffect(() => {
-    setMessages(null);
+    // Cached messages show instantly when they're already up to date (so the
+    // unread divider lands right); otherwise wait for the fresh copy.
+    current.current = key ? itemKey(key) : null;
+    setMessages(key ? freshFor(itemKey(key), lastTs) : null);
     setError(null);
     setPanel(null);
     setConv(false);

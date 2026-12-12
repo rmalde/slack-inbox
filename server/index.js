@@ -257,7 +257,7 @@ route('POST', /^\/api\/sync$/, () => { sync.tick(); return { ok: true }; });
 route('GET', /^\/api\/items\/([^/]+)\/messages$/, async (_req, m) => {
   const it = store.items[decodeURIComponent(m[1])];
   if (!it) return { ok: false, error: 'gone' };
-  return { ok: true, messages: await sync.messagesFor(it), users: dir.users };
+  return { ok: true, messages: await sync.messagesFor(it) };
 });
 route('POST', /^\/api\/thread\/messages$/, async (req) => {
   const { channel, threadTs } = await readBody(req);
