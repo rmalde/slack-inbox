@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { prefetch } from './lib/msgcache';
 import InboxList from './components/InboxList';
 import Reader from './components/Reader';
 import { plain } from './lib/mrkdwn';
@@ -110,6 +111,13 @@ export default function App() {
     };
   }, [items]);
   useEffect(() => { setBadge(counts.badge); }, [counts.badge]);
+  // Keep the rows you're likely to open next warm: the ones around the
+  // selection first, then the top of the list.
+  useEffect(() => {
+    const idx = flat.findIndex((i) => i.key === selectedKey);
+    const near = idx < 0 ? [] : flat.slice(Math.max(0, idx - 2), idx + 4);
+    prefetch([...near, ...flat.slice(0, 40).filter((i) => !near.includes(i))]);
+  }, [flat, selectedKey]);
   const selected = useMemo(() => items.find((i) => i.key === selectedKey) || null, [items, selectedKey]);
 
   // Mark opened when an item becomes the selection.
