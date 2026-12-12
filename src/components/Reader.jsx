@@ -55,10 +55,10 @@ function Files({ files, webConnected, ctx }) {
 function Message({ m, dir, ctx, compact, isRoot, onReact, onOpenThread, isNew, active }) {
   const name = displayName(dir, m);
   return (
-    <div className={`msg${compact ? ' compact' : ''}${isRoot ? ' root' : ''}${isNew ? ' is-new' : ''}${active ? ' active' : ''}`} data-ts={m.ts}>
+    <div className={`msg${compact ? ' compact' : ''}${m.pending ? ' pending' : ''}${isRoot ? ' root' : ''}${isNew ? ' is-new' : ''}${active ? ' active' : ''}`} data-ts={m.ts}>
       <div className="msg-gutter">
         {compact
-          ? <span className="msg-hover-time">{msgTime(m.ts)}</span>
+          ? (m.pending ? <span className="msg-pending" title="Sending…" /> : <span className="msg-hover-time">{msgTime(m.ts)}</span>)
           : <Avatar user={m.user} botName={m.botName} botIcon={m.botIcon} dir={dir} size={isRoot ? 40 : 34} />}
       </div>
       <div className="msg-main">
@@ -66,6 +66,7 @@ function Message({ m, dir, ctx, compact, isRoot, onReact, onOpenThread, isNew, a
           <div className="msg-head">
             <span className="msg-name">{name}</span>
             <span className="msg-time" title={fullTime(m.ts)}>{msgTime(m.ts)}</span>
+            {m.pending && <span className="msg-pending" title="Sending…" />}
             {m.edited && <span className="msg-edited">edited</span>}
           </div>
         )}
@@ -104,7 +105,6 @@ function Message({ m, dir, ctx, compact, isRoot, onReact, onOpenThread, isNew, a
 
 function Composer({ draftKey, placeholder, onSend, inputRef, autoFocus, onEscape, compact }) {
   const [text, setText] = useState('');
-  const [sending, setSending] = useState(false);
   const [error, setError] = useState(null);
   const ownRef = useRef(null);
   const ref = inputRef || ownRef;
@@ -122,20 +122,24 @@ function Composer({ draftKey, placeholder, onSend, inputRef, autoFocus, onEscape
     el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
   }, [text, ref]);
 
-  const submit = async () => {
+  // The message shows in the list right away (see useOutbox); the box clears
+  // immediately and only gets the text back if Slack rejects it.
+  const submit = () => {
     const t = text.trim();
-    if (!t || sending) return;
-    setSending(true);
+    if (!t) return;
+    const k = draftKey;
+    setText(''); DRAFTS[k] = '';
     setError(null);
-    const r = await onSend(t);
-    setSending(false);
-    if (r && r.ok) { setText(''); DRAFTS[draftKey] = ''; }
-    else setError((r && r.error) || 'Could not send');
+    Promise.resolve(onSend(t)).catch((e) => ({ ok: false, error: e.message })).then((r) => {
+      if (r && r.ok) return;
+      if (!DRAFTS[k]) { DRAFTS[k] = t; setText((cur) => cur || t); }
+      setError((r && r.error) || 'Could not send');
+    });
   };
 
   return (
     <div className={`composer-wrap${compact ? ' compact' : ''}`}>
-      <div className={`composer${sending ? ' sending' : ''}`}>
+      <div className="composer">
         <textarea
           ref={ref}
           rows={1}
@@ -147,13 +151,40 @@ function Composer({ draftKey, placeholder, onSend, inputRef, autoFocus, onEscape
             if (e.key === 'Escape') { e.stopPropagation(); e.currentTarget.blur(); if (onEscape) onEscape(); }
           }}
         />
-        <button type="button" className="send" disabled={!text.trim() || sending} onClick={submit} aria-label="Send">
+        <button type="button" className="send" disabled={!text.trim()} onClick={submit} aria-label="Send">
           <SendIcon size={15} />
         </button>
       </div>
       {error && <div className="composer-error">{error}</div>}
     </div>
   );
+}
+
+// Messages I've sent that Slack hasn't handed back yet. They render at the
+// bottom immediately, with a grey dot while the post is in flight, and drop
+// out once the reloaded conversation contains the real message.
+function useOutbox(me, resetKey) {
+  const [outbox, setOutbox] = useState([]);
+  useEffect(() => { setOutbox([]); }, [resetKey]);
+  const enqueue = (text) => {
+    const now = Date.now() / 1000;
+    const m = {
+      ts: now.toFixed(6), localId: `local-${now}`, user: me, text, pending: true,
+      reactions: [], files: [], attachments: [], replyCount: 0,
+    };
+    setOutbox((o) => [...o, m]);
+    return m.localId;
+  };
+  const settle = (id, r) => setOutbox((o) => (r && r.ok
+    ? o.map((m) => (m.localId === id ? { ...m, pending: false, realTs: r.ts } : m))
+    : o.filter((m) => m.localId !== id)));
+  const merge = (messages) => {
+    if (!messages || !outbox.length) return messages;
+    const have = new Set(messages.map((m) => m.ts));
+    const extra = outbox.filter((m) => !(m.realTs && have.has(m.realTs)));
+    return extra.length ? [...messages, ...extra] : messages;
+  };
+  return { enqueue, settle, merge };
 }
 
 // Unsent text per conversation/thread, kept across switching rows.
@@ -225,7 +256,7 @@ function MessageList({ messages, dir, ctx, isThread, boundary, onReact, onOpenTh
     const compact = !isRoot && !isBoundary && prev && prev.user === m.user && !m.botName === !prev.botName
       && tsn(m.ts) - tsn(prev.ts) < 300 && dayKey(prev.ts) === dayKey(m.ts) && !(i === 1 && isThread);
     out.push(
-      <Message key={m.ts} m={m} dir={dir} ctx={ctx} compact={compact} isRoot={isRoot}
+      <Message key={m.localId || m.ts} m={m} dir={dir} ctx={ctx} compact={compact} isRoot={isRoot}
         isNew={boundary && tsn(m.ts) >= tsn(boundary) && m.user !== dir.me}
         active={activeTs === m.ts}
         onReact={onReact} onOpenThread={onOpenThread} />
@@ -258,7 +289,9 @@ function ThreadPanel({ channel, threadTs, dir, ctx, onClose, title }) {
   const [messages, setMessages] = useState(null);
   const [error, setError] = useState(null);
   const tkey = `${channel}:${threadTs}`;
-  const { scrollRef, onScroll, stick } = useThreadScroll(messages, tkey);
+  const outbox = useOutbox(dir.me, tkey);
+  const shown = outbox.merge(messages);
+  const { scrollRef, onScroll, stick } = useThreadScroll(shown, tkey);
 
   const load = useCallback(async () => {
     const r = await window.api.threadMessages({ channel, threadTs });
@@ -276,8 +309,11 @@ function ThreadPanel({ channel, threadTs, dir, ctx, onClose, title }) {
 
   const react = useReactions(setMessages, channel);
   const send = async (text) => {
-    const r = await window.api.threadSend({ channel, threadTs, text });
-    if (r.ok) { stick.current = true; await load(); }
+    stick.current = true;
+    const id = outbox.enqueue(text);
+    const r = await window.api.threadSend({ channel, threadTs, text }).catch((e) => ({ ok: false, error: e.message }));
+    outbox.settle(id, r);
+    if (r.ok) await load();
     return r;
   };
 
@@ -294,7 +330,7 @@ function ThreadPanel({ channel, threadTs, dir, ctx, onClose, title }) {
         <div className="thread-inner">
           {error && <div className="reader-error">Couldn’t load thread · {error}</div>}
           {!messages && !error && <LoadingMessages />}
-          {messages && <MessageList messages={messages} dir={dir} ctx={{ ...ctx, openInSlack: (ts) => ctx.openInSlack(ts || threadTs) }} isThread onReact={react} />}
+          {shown && <MessageList messages={shown} dir={dir} ctx={{ ...ctx, openInSlack: (ts) => ctx.openInSlack(ts || threadTs) }} isThread onReact={react} />}
         </div>
       </div>
       <Composer draftKey={tkey} placeholder="Reply in thread…" onSend={send} autoFocus onEscape={onClose} compact />
@@ -314,7 +350,9 @@ export default function Reader({ item, dir, webConnected, onArchive, onUnread, o
   const lastTs = item && item.lastTs;
   const channel = item && item.channel;
   const threadTs = item && item.threadTs;
-  const { scrollRef, onScroll, stick } = useThreadScroll(messages, `${key}|${conv}`, conv ? threadTs : null);
+  const outbox = useOutbox(dir.me, `${key}|${conv}`);
+  const shown = outbox.merge(messages);
+  const { scrollRef, onScroll, stick } = useThreadScroll(shown, `${key}|${conv}`, conv ? threadTs : null);
 
   const load = useCallback(async () => {
     if (!key) return;
@@ -393,8 +431,12 @@ export default function Reader({ item, dir, webConnected, onArchive, onUnread, o
   const react = useReactions(setMessages, item.channel);
 
   const send = async (text) => {
-    const r = conv ? await window.api.channelSend({ channel, text }) : await window.api.send({ key: item.key, text });
-    if (r.ok) { stick.current = true; await load(); onAfterSend && onAfterSend(); }
+    stick.current = true;
+    const id = outbox.enqueue(text);
+    const r = await (conv ? window.api.channelSend({ channel, text }) : window.api.send({ key: item.key, text }))
+      .catch((e) => ({ ok: false, error: e.message }));
+    outbox.settle(id, r);
+    if (r.ok) { await load(); onAfterSend && onAfterSend(); }
     return r;
   };
 
@@ -445,8 +487,8 @@ export default function Reader({ item, dir, webConnected, onArchive, onUnread, o
           <div className="reader-inner">
             {error && <div className="reader-error">Couldn’t load this conversation · {error}</div>}
             {!messages && !error && <LoadingMessages />}
-            {messages && (
-              <MessageList messages={messages} dir={dir} ctx={ctx} isThread={isThread} boundary={conv ? null : boundary.current}
+            {shown && (
+              <MessageList messages={shown} dir={dir} ctx={ctx} isThread={isThread} boundary={conv ? null : boundary.current}
                 activeTs={panel && panel.threadTs}
                 onReact={react}
                 onOpenThread={isThread ? null : (m) => setPanel({ threadTs: m.threadTs || m.ts })} />

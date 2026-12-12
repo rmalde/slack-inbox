@@ -94,6 +94,11 @@ class Sync {
     } else {
       this.dir.refresh().catch((e) => this.log('directory refresh', e.message));
     }
+    // My own messages need my name + avatar even if the directory missed me.
+    if (this.me && !(this.dir.users[this.me] && this.dir.users[this.me].avatar)) {
+      delete this.dir.users[this.me];
+      await this.dir.ensureUser(this.me).catch(() => {});
+    }
     this.migrateChannelRows();
   }
 
