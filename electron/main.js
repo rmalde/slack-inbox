@@ -60,6 +60,19 @@ function createWindow() {
     e.preventDefault();
     openExternal(url);
   });
+  // A sign-in hop that errors (e.g. Google's "400. That's an error" after an
+  // interrupted IAP login) would otherwise strand the window: start over from
+  // the inbox, which restarts sign-in cleanly. At most 3 tries a minute.
+  let recoveries = [];
+  wc.on('did-navigate', (_e, url, code) => {
+    let u;
+    try { u = new URL(url); } catch { return; }
+    if (!(code >= 400 && u.origin !== ORIGIN && signInHost(u.hostname))) return;
+    recoveries = recoveries.filter((t) => Date.now() - t < 60_000);
+    if (recoveries.length >= 3) return;
+    recoveries.push(Date.now());
+    setTimeout(() => { if (win && !win.isDestroyed()) win.loadURL(URL_.href); }, 1500);
+  });
   wc.on('did-fail-load', (_e, code, _desc, url, isMain) => {
     if (isMain && code !== -3) setTimeout(() => { if (win && !win.isDestroyed()) win.loadURL(url || URL_.href); }, 5000);
   });
