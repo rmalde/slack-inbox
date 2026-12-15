@@ -580,6 +580,8 @@ async function main() {
   // `store` is published last: requests answer 503 until everything exists.
   const loaded = await PgStore.load(pool, log);
   dir = new Directory(await loaded.getKv('directory'), (snap) => loaded.setKv('directory', snap));
+  let addT = null;
+  dir.onAdd = () => { clearTimeout(addT); addT = setTimeout(() => broadcast('directory-changed'), 300); };
   web = new WebSession({ load: () => loaded.getKv('websession'), save: (v) => loaded.setKv('websession', v) });
   await web.init();
   notifier = new Notifier({ pool, vapid: env.VAPID_KEYS ? JSON.parse(env.VAPID_KEYS) : null, log });

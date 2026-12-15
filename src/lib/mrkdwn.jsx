@@ -26,11 +26,13 @@ function customUrl(name, custom, depth = 0) {
   return c;
 }
 
-export function Emoji({ name, custom, size }) {
+// bare: no native title, for places that show their own tooltip.
+export function Emoji({ name, custom, size, bare }) {
+  const title = bare ? undefined : `:${name}:`;
   const ch = emojiChar(name, custom);
-  if (ch && !ch.startsWith('http')) return <span className="emoji" title={`:${name}:`}>{ch}</span>;
+  if (ch && !ch.startsWith('http')) return <span className="emoji" title={title}>{ch}</span>;
   const url = customUrl(name, custom);
-  if (url) return <img className="emoji-img" style={size ? { width: size, height: size } : null} src={url} alt={`:${name}:`} title={`:${name}:`} />;
+  if (url) return <img className="emoji-img" style={size ? { width: size, height: size } : null} src={url} alt={`:${name}:`} title={title} />;
   return <span className="emoji-missing">:{name}:</span>;
 }
 

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import Avatar from './Avatar';
+import Reactions from './Reactions';
 import { Mrkdwn, Emoji, plain } from '../lib/mrkdwn';
 import { msgTime, dayLabel, dayKey, fullTime } from '../lib/format';
 import { cached, freshFor, fetchInto, itemKey, threadKey, convKey } from '../lib/msgcache';
@@ -74,19 +75,13 @@ function Message({ m, dir, ctx, compact, isRoot, onReact, onOpenThread, isNew, a
         {m.text && <Mrkdwn text={m.text} dir={dir} ctx={ctx} />}
         {m.attachments.length > 0 && m.attachments.map((a, i) => <Attachment key={i} a={a} dir={dir} ctx={ctx} />)}
         {m.files.length > 0 && <Files files={m.files} webConnected={ctx.webConnected} ctx={ctx} />}
-        {m.reactions.length > 0 && (
-          <div className="reactions">
-            {m.reactions.map((r) => (
-              <button type="button" key={r.name} className={`reaction${r.me ? ' mine' : ''}`} onClick={() => onReact(m, r.name, r.me)}>
-                <Emoji name={r.name} custom={dir.customEmoji} size={16} />
-                <span>{r.count}</span>
-              </button>
-            ))}
-          </div>
-        )}
+        {m.reactions.length > 0 && <Reactions m={m} dir={dir} onReact={onReact} />}
         {onOpenThread && m.replyCount > 0 && (
           <button type="button" className="thread-chip" onClick={() => onOpenThread(m)}>
-            <ThreadIcon size={13} /> {m.replyCount} {m.replyCount === 1 ? 'reply' : 'replies'}
+            {m.replyUsers && m.replyUsers.length > 0
+              ? <span className="thread-faces">{m.replyUsers.map((u) => <Avatar key={u} user={u} dir={dir} size={22} />)}</span>
+              : <ThreadIcon size={13} />}
+            {m.replyCount} {m.replyCount === 1 ? 'reply' : 'replies'}
           </button>
         )}
       </div>
@@ -270,15 +265,15 @@ function MessageList({ messages, dir, ctx, isThread, boundary, onReact, onOpenTh
   });
 }
 
-function useReactions(setMessages, channel) {
+function useReactions(setMessages, channel, me) {
   return async (m, name, remove) => {
     setMessages((ms) => ms && ms.map((x) => {
       if (x.ts !== m.ts) return x;
       let rs = x.reactions.map((r) => ({ ...r }));
       const r = rs.find((y) => y.name === name);
-      if (remove) { if (r) { r.count -= 1; r.me = false; } rs = rs.filter((y) => y.count > 0); }
-      else if (r) { if (!r.me) { r.count += 1; r.me = true; } }
-      else rs.push({ name, count: 1, me: true });
+      if (remove) { if (r) { r.count -= 1; r.me = false; r.users = (r.users || []).filter((u) => u !== me); } rs = rs.filter((y) => y.count > 0); }
+      else if (r) { if (!r.me) { r.count += 1; r.me = true; r.users = [...(r.users || []), me]; } }
+      else rs.push({ name, count: 1, me: true, users: [me] });
       return { ...x, reactions: rs };
     }));
     await window.api.react({ channel, ts: m.ts, name, remove });
@@ -308,7 +303,7 @@ function ThreadPanel({ channel, threadTs, dir, ctx, onClose, title }) {
     });
   }, [load]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const react = useReactions(setMessages, channel);
+  const react = useReactions(setMessages, channel, dir.me);
   const send = async (text) => {
     stick.current = true;
     const id = outbox.enqueue(text);
@@ -436,7 +431,7 @@ export default function Reader({ item, dir, webConnected, onArchive, onUnread, o
     openInSlack: (ts) => window.api.openInSlack({ key: item.key, ts }),
   };
 
-  const react = useReactions(setMessages, item.channel);
+  const react = useReactions(setMessages, item.channel, dir.me);
 
   const send = async (text) => {
     stick.current = true;

@@ -302,7 +302,19 @@ kbd {
 .reactions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 .reaction { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 7px; border-radius: 99px; font-size: 12px; font-weight: 600; color: var(--text-2); background: var(--hover); box-shadow: inset 0 0 0 1px transparent; font-variant-numeric: tabular-nums; transition: transform 140ms var(--ease-out), background-color 150ms ease; }
 .reaction.mine { color: var(--link); background: var(--mention-bg); box-shadow: inset 0 0 0 1px var(--link); }
-.thread-chip { display: inline-flex; align-items: center; gap: 6px; margin-top: 4px; height: 26px; padding: 0 8px 0 6px; margin-left: -6px; border-radius: 6px; color: var(--link); font-weight: 700; font-size: 13px; transition: transform 140ms var(--ease-out), background-color 150ms ease, box-shadow 150ms ease; }
+.react-card {
+  position: fixed; z-index: 60; max-width: 240px; padding: 12px 14px 10px; pointer-events: none;
+  display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center;
+  border-radius: 10px; background: var(--raise); box-shadow: var(--shadow-pop);
+  color: var(--text-2); font-size: 13px; line-height: 1.4; overflow-wrap: anywhere;
+  transition: opacity 120ms var(--ease-out);
+}
+@starting-style { .react-card { opacity: 0; } }
+.react-card strong { color: var(--text); }
+.react-card .emoji { font-size: 36px; line-height: 1.15; }
+.thread-faces { display: inline-flex; gap: 3px; margin-right: 2px; }
+.thread-faces .avatar { border-radius: 5px; }
+.thread-chip { display: inline-flex; align-items: center; gap: 6px; margin-top: 4px; height: 30px; padding: 0 8px 0 4px; margin-left: -4px; border-radius: 6px; color: var(--link); font-weight: 700; font-size: 13px; transition: transform 140ms var(--ease-out), background-color 150ms ease, box-shadow 150ms ease; }
 
 .msg-tools {
   position: absolute; right: 16px; top: -14px; display: flex; align-items: center; gap: 0; padding: 2px;

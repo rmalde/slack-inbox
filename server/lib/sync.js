@@ -429,6 +429,12 @@ class Sync {
       raw = r.messages || [];
     }
     await Promise.all([...new Set(raw.map((m) => m.user).filter(Boolean))].map((u) => this.dir.ensureUser(u)));
+    // Names for reactors and repliers fill in through directory-changed, so an
+    // unknown one never holds up the conversation.
+    for (const m of raw) {
+      for (const u of m.reply_users || []) this.dir.ensureUser(u);
+      for (const r of m.reactions || []) for (const u of r.users || []) this.dir.ensureUser(u);
+    }
     return raw
       .filter((m) => !['channel_join', 'channel_leave', 'group_join'].includes(m.subtype))
       .map((m) => ({
@@ -440,8 +446,9 @@ class Sync {
         edited: !!m.edited,
         threadTs: m.thread_ts || null,
         replyCount: m.reply_count || 0,
+        replyUsers: (m.reply_users || []).slice(0, 5),
         latestReply: m.latest_reply || null,
-        reactions: (m.reactions || []).map((r) => ({ name: r.name, count: r.count, me: (r.users || []).includes(this.me) })),
+        reactions: (m.reactions || []).map((r) => ({ name: r.name, count: r.count, me: (r.users || []).includes(this.me), users: r.users || [] })),
         files: (m.files || []).map((f) => ({
           id: f.id, name: f.name || f.title, mimetype: f.mimetype || '',
           thumb: f.thumb_720 || f.thumb_480 || f.thumb_360 || null,
