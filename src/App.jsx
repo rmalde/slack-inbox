@@ -35,6 +35,7 @@ export default function App() {
   const searchRef = useRef(null);
   const undoRef = useRef(null);
   const toastT = useRef(null);
+  const [signingIn, setSigningIn] = useState(false);
 
   const refresh = useCallback(async () => {
     const r = await window.api.list();
@@ -198,9 +199,18 @@ export default function App() {
   };
 
   const signIn = async () => {
-    const r = await window.api.signIn();
-    if (r && !r.ok && r.error !== 'cancelled') showToast(r.error);
-    refresh();
+    if (signingIn) return;
+    setSigningIn(true);
+    try {
+      const r = await window.api.signIn();
+      if (r && r.ok) {
+        // Don't wait for the list to reload before showing that it worked.
+        setStatus((s) => (s ? { ...s, webConnected: true } : s));
+        showToast('Signed in to Slack');
+        refresh().catch(() => {});
+      } else if (!r || r.error !== 'cancelled') showToast(`Couldn’t sign in to Slack · ${(r && r.error) || 'no response'}`);
+    } catch (e) { showToast(`Couldn’t sign in to Slack · ${e.message}`); }
+    setSigningIn(false);
   };
 
   const togglePush = async () => {
@@ -314,7 +324,7 @@ export default function App() {
               <strong>Hide muted channels</strong>
               <span>{isShell ? 'Sign in to Slack once so the inbox can read your mute settings and show images.' : 'Sign in to Slack once from the Mac app so the inbox can read your mute settings and show images.'}</span>
             </div>
-            {isShell && <button type="button" className="btn primary sm" onClick={signIn}>Sign in</button>}
+            {isShell && <button type="button" className="btn primary sm" onClick={signIn} disabled={signingIn}>{signingIn ? 'Signing in…' : 'Sign in'}</button>}
           </div>
         )}
         <div className="footer-row">
@@ -334,7 +344,7 @@ export default function App() {
             <div className="pop-sep" />
             {status && status.webConnected
               ? <button type="button" className="pop-item" onClick={async () => { await window.api.signOut(); refresh(); }}>Disconnect Slack web session</button>
-              : isShell && <button type="button" className="pop-item" onClick={signIn}>Sign in to Slack…</button>}
+              : isShell && <button type="button" className="pop-item" onClick={signIn} disabled={signingIn}>{signingIn ? 'Signing in to Slack…' : 'Sign in to Slack…'}</button>}
             {pushState !== 'unsupported' && (
               <button type="button" className="pop-item" onClick={togglePush} disabled={pushState === 'denied'}>
                 {pushState === 'on' ? 'Turn off notifications on this device' : pushState === 'denied' ? 'Notifications blocked in this browser' : 'Turn on notifications on this device…'}

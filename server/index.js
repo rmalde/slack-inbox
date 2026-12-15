@@ -398,8 +398,8 @@ route('GET', /^\/api\/session$/, () => ({ connected: web.connected, teamId: stor
 route('POST', /^\/api\/session$/, async (req) => {
   const { token, cookie } = await readBody(req, 8192);
   await web.adopt({ token, cookie });
-  await refreshMutes();
   broadcast('session-changed');
+  refreshMutes(); // in the background: it tells clients itself when it's done
   return { ok: true };
 });
 route('DELETE', /^\/api\/session$/, async () => {

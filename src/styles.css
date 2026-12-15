@@ -194,6 +194,7 @@ kbd {
 .icon-btn { width: 26px; height: 26px; border-radius: 6px; display: grid; place-items: center; color: var(--text-3); transition: background-color 150ms ease, color 150ms ease, transform 140ms var(--ease-out); }
 
 .btn { height: 28px; padding: 0 12px; border-radius: 6px; font-weight: 700; font-size: 12.5px; flex-shrink: 0; transition: transform 140ms var(--ease-out), filter 150ms ease; }
+.btn:disabled { opacity: 0.6; cursor: default; }
 .btn.primary { background: var(--green); color: var(--green-ink); }
 .btn:active, .tool:active, .icon-btn:active, .send:active, .reaction:active, .pop-item:active, .thread-chip:active { transform: scale(0.97); }
 
