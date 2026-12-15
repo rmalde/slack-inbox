@@ -15,6 +15,7 @@ class Directory {
     this.member = new Set();
     this.fetchedAt = 0;
     this.persist = persist;
+    this.onAdd = null;  // called when ensureUser resolves someone new
     if (saved) {
       Object.assign(this, { users: saved.users || {}, convs: saved.convs || {}, fetchedAt: saved.fetchedAt || 0 });
       this.member = new Set(Object.keys(this.convs));
@@ -87,7 +88,7 @@ class Directory {
     if (!id || this.users[id]) return;
     if (this._pendingUsers.has(id)) return this._pendingUsers.get(id);
     const p = slack.call('users.info', { user: id })
-      .then((r) => { this.users[id] = Directory._user(r.user); this._save(); })
+      .then((r) => { this.users[id] = Directory._user(r.user); this._save(); if (this.onAdd) this.onAdd(); })
       .catch(() => { this.users[id] = { name: id, real: id, avatar: null }; })
       .finally(() => this._pendingUsers.delete(id));
     this._pendingUsers.set(id, p);
