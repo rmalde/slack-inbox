@@ -15,9 +15,10 @@ REPO=https://github.com/rmalde/slack-inbox
 BUCKET=$P-task-releases
 
 SHA=$(git ls-remote "$REPO" refs/heads/main | cut -c1-40)
-[[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "could not read main"; exit 1; }
+echo "$SHA" | grep -qE '^[0-9a-f]{40}$' || { echo "could not read main"; exit 1; }
 
-TOKEN=$(curl -sf -H 'Metadata-Flavor: Google' http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token | python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')
+PY=$(gcloud info --format='value(basic.python_location)')
+TOKEN=$(curl -sf -H 'Metadata-Flavor: Google' http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token | "$PY" -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')
 api() { curl -s -o /tmp/out -w '%{http_code}' -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' "$@"; }
 
 # One try per commit: creating its marker fails if it is already there.
@@ -27,7 +28,7 @@ CODE=$(api -X POST --data-binary "{\"startedAt\":\"$(date -u +%FT%TZ)\"}" \
 [ "$CODE" = 412 ] && { echo "nothing new: $SHA"; exit 0; }
 [ "$CODE" = 200 ] || { echo "marker failed: $CODE"; cat /tmp/out; exit 1; }
 
-SHA=$SHA P=$P R=$R REPO=$REPO python3 > /tmp/build.json <<'PY'
+SHA=$SHA P=$P R=$R REPO=$REPO "$PY" > /tmp/build.json <<'PY'
 import json, os
 P, R, REPO, SHA = (os.environ[k] for k in ('P', 'R', 'REPO', 'SHA'))
 tag = SHA[:12]
