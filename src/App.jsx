@@ -1,5 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { prefetch } from './lib/msgcache';
+import { prefetch, restore } from './lib/msgcache';
+import { save, load } from './lib/local';
+import { rememberPlace, resumePlace } from './lib/update';
+import { msgTime } from './lib/format';
 import InboxList from './components/InboxList';
 import Reader from './components/Reader';
 import QuickSwitch from './components/QuickSwitch';
@@ -7,6 +10,7 @@ import { plain } from './lib/mrkdwn';
 import { SettingsIcon, CheckIcon } from './components/Icons';
 import { setBadge, push, isShell } from './lib/api';
 
+const RESUME = resumePlace();
 const EMPTY_DIR = { users: {}, channels: {}, convs: {}, me: null, customEmoji: {} };
 const IS_MAC = /Mac/.test(navigator.platform);
 const tsNum = (s) => parseFloat(s || 0);
@@ -19,9 +23,9 @@ export default function App() {
   const [items, setItems] = useState([]);
   const [status, setStatus] = useState(null);
   const [dir, setDir] = useState(EMPTY_DIR);
-  const [view, setViewRaw] = useState('inbox');
+  const [view, setViewRaw] = useState(RESUME.view || 'inbox');
   const setView = useCallback((v) => { setViewRaw((cur) => { if (cur !== v) setSelectedKey(null); return v; }); }, []);
-  const [selectedKey, setSelectedKey] = useState(null);
+  const [selectedKey, setSelectedKey] = useState(RESUME.key || null);
   const [query, setQuery] = useState('');
   const [toast, setToast] = useState(null);
   const [collapsed, setCollapsed] = useState(() => loadPref('collapsed', {}));
@@ -43,25 +47,59 @@ export default function App() {
   const [jumped, setJumped] = useState(null);
   const [sortPref, setSortPref] = useState(() => loadPref('sort', 'relevance'));
 
+  // Set while the server can't be reached: when the list on screen is from.
+  const [offline, setOffline] = useState(null);
+  const loaded = useRef({ list: 0, dir: false, retry: null });
+
   const refresh = useCallback(async () => {
-    const r = await window.api.list();
-    setItems(r.items);
-    setStatus(r.status);
+    clearTimeout(loaded.current.retry);
+    try {
+      const r = await window.api.list();
+      if (!r.items) throw new Error(r.error);
+      loaded.current.list = Date.now();
+      setItems(r.items);
+      setStatus(r.status);
+      setOffline(null);
+      save('list', { items: r.items, status: r.status, at: Date.now() });
+    } catch {
+      setOffline({ at: loaded.current.list });
+      clearTimeout(loaded.current.retry);
+      loaded.current.retry = setTimeout(refresh, 5000);
+    }
   }, []);
 
   const refreshDir = useCallback(async () => {
-    const d = await window.api.directory();
-    setDir({ ...EMPTY_DIR, ...d });
+    try {
+      const d = await window.api.directory();
+      if (!d.users) throw new Error(d.error);
+      loaded.current.dir = true;
+      setDir({ ...EMPTY_DIR, ...d });
+      save('directory', d);
+    } catch { if (!loaded.current.dir) setTimeout(refreshDir, 5000); }
+  }, []);
+
+  // Show what this device saved last time until the server answers.
+  useEffect(() => {
+    (async () => {
+      const [list, d] = await Promise.all([load('list'), load('directory'), restore()]);
+      if (d && !loaded.current.dir) setDir({ ...EMPTY_DIR, ...d });
+      if (!list || loaded.current.list) return;
+      loaded.current.list = list.at;
+      setItems(list.items);
+      setStatus(list.status);
+      setOffline((o) => o && { at: list.at });
+    })();
   }, []);
 
   useEffect(() => {
     refresh();
     refreshDir();
-    window.api.getSettings().then(setSettings);
+    window.api.getSettings().then(setSettings, () => {});
     const offs = [
       window.api.on('inbox-changed', refresh),
       window.api.on('directory-changed', refreshDir),
       window.api.on('session-changed', refresh),
+      window.api.on('connected', () => window.api.getSettings().then(setSettings, () => {})),
       window.api.on('select', (key) => { setViewRaw('inbox'); setSelectedKey(key); setReaderOpen(true); }),
     ];
     push.state().then(setPushState, () => {});
@@ -138,8 +176,12 @@ export default function App() {
   // Mark opened when an item becomes the selection.
   // On a phone the selection is only "opened" once the reader is showing.
   useEffect(() => {
-    if (selected && selected.unread && (!narrow || readerOpen)) window.api.open(selected.key);
+    if (selected && selected.unread && (!narrow || readerOpen)) window.api.open(selected.key).catch(() => {});
   }, [selectedKey, readerOpen]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    rememberPlace(() => ({ view, key: items.some((i) => i.key === selectedKey) ? selectedKey : null }));
+  }, [view, items, selectedKey]);
 
   // ---- actions --------------------------------------------------------------
 
@@ -169,13 +211,19 @@ export default function App() {
     if (keys.includes(selectedKey)) { setSelectedKey(neighborAfter(keys)); if (narrow) setReaderOpen(false); }
     // Optimistic: flip locally, then persist.
     setItems((xs) => xs.map((x) => (keys.includes(x.key) ? { ...x, archived: !unarchiving, unread: unarchiving ? x.unread : false } : x)));
+    // Put the rows back if the server didn't take it.
+    const persist = (call, archived) => call.catch((e) => ({ ok: false, error: e.message })).then((r) => {
+      if (!r || r.ok !== false) return;
+      setItems((xs) => xs.map((x) => (keys.includes(x.key) ? { ...x, archived: !archived } : x)));
+      showToast(`Couldn’t ${archived ? 'archive' : 'move to Inbox'} · ${r.error}`);
+    });
     if (unarchiving) {
-      window.api.unarchive(keys);
+      persist(window.api.unarchive(keys), false);
       showToast(label || 'Moved to Inbox');
     } else {
-      window.api.archive(keys);
+      persist(window.api.archive(keys), true);
       showToast(label || 'Archived', () => {
-        window.api.unarchive(keys);
+        persist(window.api.unarchive(keys), false);
         setItems((xs) => xs.map((x) => (keys.includes(x.key) ? { ...x, archived: false } : x)));
         setSelectedKey(prevSel);
       });
@@ -363,8 +411,10 @@ export default function App() {
         )}
         <div className="footer-row">
           <span />
-          <span className="footer-meta" title={status && status.webConnected ? 'Mutes synced from Slack' : 'Mutes: Slack Inbox only'}>
-            {view === 'inbox'
+          <span className="footer-meta" title={offline ? 'Trying again every few seconds' : status && status.webConnected ? 'Mutes synced from Slack' : 'Mutes: Slack Inbox only'}>
+            {offline
+              ? `Can’t connect · ${offline.at ? `updated ${new Date(offline.at).toDateString() === new Date().toDateString() ? '' : `${new Date(offline.at).toLocaleDateString([], { month: 'short', day: 'numeric' })}, `}${msgTime(offline.at / 1000)}` : 'retrying'}`
+              : view === 'inbox'
               ? `${counts.inbox} ${counts.inbox === 1 ? 'conversation' : 'conversations'} · ${counts.unread} unread`
               : `${counts.archived} archived`}
           </span>

@@ -12,31 +12,40 @@ function emit(channel, ...args) {
   for (const cb of listeners.get(channel) || []) { try { cb(...args); } catch (e) { console.error(e); } }
 }
 
-// IAP's session expires; its redirect to Google sign-in fails as a fetch
-// (cross-origin), so reload the page once to sign in again.
+// IAP's session expires, and only a page load can sign in again. `signin`
+// makes the service worker go to the server instead of its saved copy.
 let reloadedAt = Number(sessionStorage.getItem('reloadedAt') || 0);
 function reauth() {
   if (!navigator.onLine || Date.now() - reloadedAt < 60e3) return;
   reloadedAt = Date.now();
   sessionStorage.setItem('reloadedAt', String(reloadedAt));
-  window.location.reload();
+  window.location.replace('/?signin=1');
 }
+
+// Requests that change something and haven't finished.
+let writing = 0;
+export const busy = () => writing > 0;
 
 async function call(method, path, body) {
   let res;
+  const write = method !== 'GET' && path !== '/api/presence';
+  if (write) writing += 1;
   try {
     res = await fetch(path, {
       method,
       credentials: 'same-origin',
+      // So a redirect to Google sign-in can be told apart from a dropped connection.
+      redirect: 'manual',
+      signal: method === 'GET' ? AbortSignal.timeout(30e3) : undefined,
       headers: body !== undefined || method !== 'GET' ? { 'content-type': 'application/json', 'x-inbox': '1' } : {},
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
-  } catch (e) { reauth(); throw e; }
-  if (res.status === 401) { reauth(); throw new Error('signed out'); }
+  } catch { throw new Error('can’t reach the server'); } finally { if (write) writing -= 1; }
+  if (res.status === 401 || res.type === 'opaqueredirect') { reauth(); throw new Error('signed out'); }
   const ct = res.headers.get('content-type') || '';
-  // Cloud Run answers HTML 5xx while a revision starts: retry later, keep the page.
-  // Other non-JSON answers mean IAP wants a fresh sign-in.
-  if (!ct.includes('application/json')) { if (res.status < 500) reauth(); throw new Error(`HTTP ${res.status}`); }
+  // Cloud Run answers 429 or 5xx in plain text when it has no instance ready:
+  // retry later, keep the page. Other non-JSON answers mean IAP wants a sign-in.
+  if (!ct.includes('application/json')) { if (res.status < 429) reauth(); throw new Error(`server unavailable (${res.status})`); }
   const data = await res.json();
   if (!res.ok) return { ok: false, error: data.error || `HTTP ${res.status}` };
   return data;
@@ -70,6 +79,7 @@ function connect() {
     sendPresence();
     if (connectedOnce) { emit('inbox-changed'); emit('conversation', { channel: '*' }); }
     connectedOnce = true;
+    emit('connected');
   });
   for (const ch of ['inbox-changed', 'directory-changed', 'session-changed', 'conversation']) {
     es.addEventListener(ch, (e) => emit(ch, JSON.parse(e.data)));
@@ -81,8 +91,11 @@ function connect() {
   });
   es.onerror = () => {
     // EventSource retries by itself; if IAP signed us out it never recovers.
-    if (es.readyState === EventSource.CLOSED) setTimeout(() => get('/api/settings').then(connect, () => {}), 5000);
+    if (es.readyState === EventSource.CLOSED) reconnect();
   };
+}
+function reconnect() {
+  setTimeout(() => get('/api/settings').then(connect, reconnect), 5000);
 }
 
 const focused = () => document.visibilityState === 'visible' && document.hasFocus();

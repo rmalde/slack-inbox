@@ -124,11 +124,11 @@ function Composer({ draftKey, placeholder, onSend, inputRef, autoFocus, onEscape
     const t = text.trim();
     if (!t) return;
     const k = draftKey;
-    setText(''); DRAFTS[k] = '';
+    setText(''); setDraft(k, '');
     setError(null);
     Promise.resolve(onSend(t)).catch((e) => ({ ok: false, error: e.message })).then((r) => {
       if (r && r.ok) return;
-      if (!DRAFTS[k]) { DRAFTS[k] = t; setText((cur) => cur || t); }
+      if (!DRAFTS[k]) { setDraft(k, t); setText((cur) => cur || t); }
       setError((r && r.error) || 'Could not send');
     });
   };
@@ -141,7 +141,7 @@ function Composer({ draftKey, placeholder, onSend, inputRef, autoFocus, onEscape
           rows={1}
           value={text}
           placeholder={placeholder}
-          onChange={(e) => { setText(e.target.value); DRAFTS[draftKey] = e.target.value; }}
+          onChange={(e) => { setText(e.target.value); setDraft(draftKey, e.target.value); }}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); }
             if (e.key === 'Escape') { e.stopPropagation(); e.currentTarget.blur(); if (onEscape) onEscape(); }
@@ -183,8 +183,12 @@ function useOutbox(me, resetKey) {
   return { enqueue, settle, merge };
 }
 
-// Unsent text per conversation/thread, kept across switching rows.
-const DRAFTS = {};
+// Unsent text per conversation/thread, kept across switching rows and restarts.
+const DRAFTS = (() => { try { return JSON.parse(localStorage.getItem('drafts')) || {}; } catch { return {}; } })();
+function setDraft(k, text) {
+  if (text) DRAFTS[k] = text; else delete DRAFTS[k];
+  try { localStorage.setItem('drafts', JSON.stringify(DRAFTS)); } catch { /* ignore */ }
+}
 
 const tsn = (s) => parseFloat(s || 0);
 
@@ -356,8 +360,11 @@ export default function Reader({ item, dir, webConnected, onArchive, onUnread, o
     const ck = conv ? convKey(channel) : itemKey(key);
     const r = await fetchInto(ck, () => (conv ? window.api.channelMessages({ channel }) : window.api.messages(key)));
     if (current.current !== ck) return; // switched rows meanwhile
-    if (r.ok) { setMessages(r.messages); setError(null); }
-    else setError(r.error);
+    if (r.ok) { setMessages(r.messages); setError(null); return; }
+    // Can't load: an older saved copy beats nothing. Keep trying.
+    setMessages((ms) => ms || cached(ck));
+    setError(r.error);
+    setTimeout(() => { if (current.current === ck) loadRef.current(); }, 5000);
   }, [key, conv, channel]);
   current.current = key ? (conv ? convKey(channel) : itemKey(key)) : null;
   const loadRef = useRef(load);
@@ -488,7 +495,7 @@ export default function Reader({ item, dir, webConnected, onArchive, onUnread, o
 
         <div className="reader-scroll" ref={scrollRef} onScroll={onScroll}>
           <div className="reader-inner">
-            {error && <div className="reader-error">Couldn’t load this conversation · {error}</div>}
+            {error && !messages && <div className="reader-error">Couldn’t load this conversation · {error}</div>}
             {!messages && !error && <LoadingMessages />}
             {shown && (
               <MessageList messages={shown} dir={dir} ctx={ctx} isThread={isThread} boundary={conv ? null : boundary.current}

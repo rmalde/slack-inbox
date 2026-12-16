@@ -64,17 +64,21 @@ function createWindow() {
   // interrupted IAP login) would otherwise strand the window: start over from
   // the inbox, which restarts sign-in cleanly. At most 3 tries a minute.
   let recoveries = [];
+  const retryInbox = (ms) => setTimeout(() => { if (win && !win.isDestroyed()) win.loadURL(URL_.href); }, ms);
   wc.on('did-navigate', (_e, url, code) => {
     let u;
     try { u = new URL(url); } catch { return; }
-    if (!(code >= 400 && u.origin !== ORIGIN && signInHost(u.hostname))) return;
+    // The server itself can answer with a bare error page too (Cloud Run's "Rate
+    // exceeded." when it has no instance ready). Nothing on that page retries.
+    if (code >= 400 && u.origin === ORIGIN) { retryInbox(5000); return; }
+    if (!(code >= 400 && signInHost(u.hostname))) return;
     recoveries = recoveries.filter((t) => Date.now() - t < 60_000);
     if (recoveries.length >= 3) return;
     recoveries.push(Date.now());
-    setTimeout(() => { if (win && !win.isDestroyed()) win.loadURL(URL_.href); }, 1500);
+    retryInbox(1500);
   });
-  wc.on('did-fail-load', (_e, code, _desc, url, isMain) => {
-    if (isMain && code !== -3) setTimeout(() => { if (win && !win.isDestroyed()) win.loadURL(url || URL_.href); }, 5000);
+  wc.on('did-fail-load', (_e, code, _desc, _url, isMain) => {
+    if (isMain && code !== -3) retryInbox(5000);
   });
   win.on('focus', () => send('focus'));
   win.on('closed', () => { win = null; });
