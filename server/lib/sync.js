@@ -485,7 +485,8 @@ class Sync {
       q.set('message', msgTs || it.lastTs || it.threadTs);
       q.set('thread_ts', it.threadTs);
     } else {
-      q.set('message', msgTs || it.lastTs);
+      const t = msgTs || it.lastTs;
+      if (ts(t)) q.set('message', t); // no message known: just the conversation
     }
     return `slack://channel?${q}`;
   }
@@ -493,6 +494,7 @@ class Sync {
   permalink(it, msgTs) {
     const dom = this.store.meta.teamDomain || 'app';
     const t = msgTs || it.threadTs || it.lastTs;
+    if (!ts(t)) return `https://${dom}.slack.com/archives/${it.channel}`;
     let url = `https://${dom}.slack.com/archives/${it.channel}/p${String(t).replace('.', '')}`;
     if (it.threadTs && t !== it.threadTs) url += `?thread_ts=${it.threadTs}&cid=${it.channel}`;
     return url;

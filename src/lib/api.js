@@ -169,6 +169,7 @@ const api = {
   threadSend: (a) => post('/api/thread/send', a),
   channelMessages: (a) => post('/api/channel/messages', a),
   channelSend: (a) => post('/api/channel/send', a),
+  jump: (a) => post('/api/jump', a),
   open: (key) => post('/api/items/open', { key }),
   markUnread: (key) => post('/api/items/unread', { key }),
   archive: (keys) => post('/api/items/archive', { keys }),

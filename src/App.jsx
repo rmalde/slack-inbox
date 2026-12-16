@@ -2,11 +2,13 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { prefetch } from './lib/msgcache';
 import InboxList from './components/InboxList';
 import Reader from './components/Reader';
+import QuickSwitch from './components/QuickSwitch';
 import { plain } from './lib/mrkdwn';
 import { SettingsIcon, CheckIcon } from './components/Icons';
 import { setBadge, push, isShell } from './lib/api';
 
-const EMPTY_DIR = { users: {}, channels: {}, me: null, customEmoji: {} };
+const EMPTY_DIR = { users: {}, channels: {}, convs: {}, me: null, customEmoji: {} };
+const IS_MAC = /Mac/.test(navigator.platform);
 const tsNum = (s) => parseFloat(s || 0);
 const sortKey = (i) => tsNum(i.lastIncomingTs !== '0' ? i.lastIncomingTs : i.lastTs);
 
@@ -36,6 +38,10 @@ export default function App() {
   const undoRef = useRef(null);
   const toastT = useRef(null);
   const [signingIn, setSigningIn] = useState(false);
+  const [switching, setSwitching] = useState(false);
+  // A conversation opened with ⌘K that has no row in the inbox.
+  const [jumped, setJumped] = useState(null);
+  const [sortPref, setSortPref] = useState(() => loadPref('sort', 'relevance'));
 
   const refresh = useCallback(async () => {
     const r = await window.api.list();
@@ -76,15 +82,23 @@ export default function App() {
       .some((s) => s && s.toLowerCase().includes(q));
   }, [query, dir]);
 
+  // Relevance needs the server's ranking, which Settings can turn off.
+  const sort = status && !status.smartOrder ? 'recency' : sortPref;
+  const setSort = (s) => {
+    setSortPref(s);
+    savePref('sort', s);
+    if (s === 'relevance' && status && !status.smartOrder) setSetting({ smartOrder: true });
+  };
+
   const sections = useMemo(() => {
     if (view === 'archived') {
       const arch = items.filter((i) => i.archived && matches(i)).sort((a, b) => tsNum(b.lastTs) - tsNum(a.lastTs)).slice(0, 400);
       return [{ id: 'archived', label: 'Archived', items: arch, empty: 'Nothing archived yet' }];
     }
     const live = items.filter((i) => !i.archived && matches(i));
-    // Smart order: rows still waiting for their ranked slot sit on top (newest
-    // first), then the jev-ranked queue. Off → plain recency.
-    const smart = !!(status && status.smartOrder);
+    // Relevance: rows still waiting for their ranked slot sit on top (newest
+    // first), then the jev-ranked queue. Recency: newest first, nothing pinned.
+    const smart = sort === 'relevance';
     const order = (a, b) => {
       if (smart) {
         if ((a.rank == null) !== (b.rank == null)) return a.rank == null ? -1 : 1;
@@ -92,14 +106,14 @@ export default function App() {
       }
       return sortKey(b) - sortKey(a);
     };
-    const urgent = live.filter((i) => i.urgentUntil).sort((a, b) => a.urgentUntil - b.urgentUntil);
-    const rest = live.filter((i) => !i.urgentUntil).sort(order);
+    const urgent = live.filter((i) => smart && i.urgentUntil).sort((a, b) => a.urgentUntil - b.urgentUntil);
+    const rest = live.filter((i) => !smart || !i.urgentUntil).sort(order);
     return [
       ...(urgent.length ? [{ id: 'urgent', label: 'Time sensitive', items: urgent, empty: '' }] : []),
       { id: 'you', label: 'For you', items: rest.filter((i) => i.section === 'you'), empty: 'No DMs, mentions, or replies waiting' },
       { id: 'channels', label: 'Channels', items: rest.filter((i) => i.section === 'channels'), empty: 'Channels are quiet' },
     ];
-  }, [items, view, matches, status && status.smartOrder]);
+  }, [items, view, matches, sort]);
 
   const flat = useMemo(() => sections.flatMap((s) => (collapsed[s.id] ? [] : s.items)), [sections, collapsed]);
   const counts = useMemo(() => {
@@ -119,7 +133,7 @@ export default function App() {
     const near = idx < 0 ? [] : flat.slice(Math.max(0, idx - 2), idx + 4);
     prefetch([...near, ...flat.slice(0, 40).filter((i) => !near.includes(i))]);
   }, [flat, selectedKey]);
-  const selected = useMemo(() => items.find((i) => i.key === selectedKey) || null, [items, selectedKey]);
+  const selected = useMemo(() => items.find((i) => i.key === selectedKey) || (jumped && jumped.key === selectedKey ? jumped : null), [items, selectedKey, jumped]);
 
   // Mark opened when an item becomes the selection.
   // On a phone the selection is only "opened" once the reader is showing.
@@ -148,7 +162,10 @@ export default function App() {
   const archive = (keys, label) => {
     if (!keys.length) return;
     const prevSel = selectedKey;
-    const unarchiving = view === 'archived';
+    // By the row, not the view: ⌘K can open an archived row from the inbox.
+    const first = items.find((x) => x.key === keys[0]);
+    if (!first) return;
+    const unarchiving = first.archived;
     if (keys.includes(selectedKey)) { setSelectedKey(neighborAfter(keys)); if (narrow) setReaderOpen(false); }
     // Optimistic: flip locally, then persist.
     setItems((xs) => xs.map((x) => (keys.includes(x.key) ? { ...x, archived: !unarchiving, unread: unarchiving ? x.unread : false } : x)));
@@ -182,8 +199,18 @@ export default function App() {
     setSelectedKey(flat[next].key);
   };
 
+  const jumpTo = async (t) => {
+    setSwitching(false);
+    const r = await window.api.jump(t.channel ? { channel: t.channel } : { user: t.user }).catch((e) => ({ ok: false, error: e.message }));
+    if (!r.ok) { showToast(`Couldn’t open ${t.title} · ${r.error}`); return; }
+    setJumped(r.item);
+    setSelectedKey(r.item.key);
+    setReaderOpen(true);
+    setTimeout(() => { if (composerRef.current) composerRef.current.focus(); }, 0);
+  };
+
   const markUnread = () => {
-    if (!selected) return;
+    if (!selected || selected.virtual) return;
     window.api.markUnread(selected.key);
     showToast('Marked unread');
     move(1);
@@ -271,6 +298,11 @@ export default function App() {
         onCmd(e.key === 'ArrowDown' ? 'next' : 'prev');
         return;
       }
+      if ((e.metaKey || (e.ctrlKey && !IS_MAC)) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSwitching((o) => !o);
+        return;
+      }
       const typing = t && (t.tagName === 'TEXTAREA' || t.tagName === 'INPUT' || t.isContentEditable);
       if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
       const h = handlers.current;
@@ -316,6 +348,8 @@ export default function App() {
         onArchiveAll={(keys) => archive(keys, `Archived ${keys.length} ${keys.length === 1 ? 'thread' : 'threads'}`)}
         status={status}
         searchRef={searchRef}
+        sort={sort}
+        setSort={setSort}
       />
       <div className="list-footer">
         {status && !status.webConnected && (
@@ -354,7 +388,7 @@ export default function App() {
             <div className="pop-keys">
               <span><kbd>J</kbd><kbd>K</kbd> move</span><span><kbd>⌘⇧E</kbd> archive</span><span><kbd>Z</kbd> undo</span>
               <span><kbd>R</kbd> reply</span><span><kbd>U</kbd> unread</span><span><kbd>⌘⇧A</kbd> open in Slack</span>
-              <span><kbd>M</kbd> mute &amp; hide</span><span><kbd>⌘⇧C</kbd> fix with agent</span><span><kbd>⌘⇧L</kbd> copy link</span><span><kbd>/</kbd> filter</span>
+              <span><kbd>M</kbd> mute &amp; hide</span><span><kbd>⌘⇧C</kbd> fix with agent</span><span><kbd>⌘⇧L</kbd> copy link</span><span><kbd>/</kbd> filter</span><span><kbd>⌘K</kbd> jump to</span>
             </div>
           </div>
         )}
@@ -392,6 +426,8 @@ export default function App() {
           )}
         </main>
       )}
+
+      {switching && <QuickSwitch dir={dir} items={items} onPick={jumpTo} onClose={() => setSwitching(false)} />}
 
       {toast && (
         <div className="toast" key={toast.id} role="status">

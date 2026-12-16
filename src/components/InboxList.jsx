@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Avatar from './Avatar';
+import SortMenu from './SortMenu';
 import { plain } from '../lib/mrkdwn';
 import { listTime } from '../lib/format';
 import { ArchiveIcon, HashIcon, LockIcon, MuteIcon, SearchIcon, ChevronIcon, CloseIcon, ClockIcon } from './Icons';
@@ -81,11 +82,13 @@ function Row({ it, dir, selected, onSelect }) {
   );
 }
 
-export default function InboxList({ sections, dir, selectedKey, onSelect, view, setView, query, setQuery, counts, onArchiveAll, collapsed, toggleCollapsed, status, searchRef }) {
+export default function InboxList({ sections, dir, selectedKey, onSelect, view, setView, query, setQuery, counts, onArchiveAll, collapsed, toggleCollapsed, status, searchRef, sort, setSort }) {
   // The filter lives in the toolbar: a magnifier that turns the tabs into an
   // input. Stays open while it has text; Esc clears and closes.
   const [searchOpen, setSearchOpen] = useState(false);
   const inputRef = useRef(null);
+  const scrollRef = useRef(null);
+  useEffect(() => { if (scrollRef.current) scrollRef.current.scrollTop = 0; }, [sort]);
   const searching = searchOpen || !!query;
   useEffect(() => {
     searchRef.current = { focus: () => { setSearchOpen(true); if (inputRef.current) inputRef.current.focus(); } };
@@ -118,6 +121,7 @@ export default function InboxList({ sections, dir, selectedKey, onSelect, view, 
         )}
         <div className="toolbar-end">
           <SyncDot status={status} />
+          {!searching && view === 'inbox' && <SortMenu sort={sort} setSort={setSort} />}
           {!searching && (
             <button type="button" className="icon-btn" onClick={() => setSearchOpen(true)} title="Filter (/)" aria-label="Filter">
               <SearchIcon size={15} />
@@ -125,7 +129,7 @@ export default function InboxList({ sections, dir, selectedKey, onSelect, view, 
           )}
         </div>
       </header>
-      <div className="list-scroll">
+      <div className="list-scroll" ref={scrollRef}>
         {sections.map((s) => (
           <section key={s.id} className="list-section">
             {sections.length > 1 && (
