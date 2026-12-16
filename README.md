@@ -145,6 +145,11 @@ npm test           # unit tests (PGlite for the Postgres store)
 npm run make-app   # installs /Applications/Slack Inbox.app (the Mac shell)
 ```
 
+**Merging to `main` deploys it.** A Cloud Run job (`slack-inbox-deployer`, set up
+by `scripts/setup-auto-deploy.sh`) looks for a new commit every 5 minutes, then
+tests, builds and ships it. Each commit is tried once; if its build fails, push a
+fix. Run `scripts/deploy.sh` only to change the service's settings or secrets.
+
 Local dev needs `DATABASE_URL` and `INBOX_DEV_NO_AUTH=1`; the server reads the
 Slack token from `~/.config/slack-user-token` when `SLACK_USER_TOKEN` is unset.
 
