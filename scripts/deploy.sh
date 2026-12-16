@@ -39,6 +39,7 @@ gcloud run deploy $SERVICE --project=$P --region=$R \
   --image="${IMAGE%:*}@$DIGEST" \
   --service-account=$RUNTIME_SA \
   --iap --no-allow-unauthenticated \
+  --update-labels="commit=$SHA" \
   --scaling=1 --no-cpu-throttling \
   --cpu=1 --memory=1Gi --concurrency=200 --timeout=3600 \
   --add-cloudsql-instances=$SQL \
