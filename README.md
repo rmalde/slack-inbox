@@ -177,7 +177,7 @@ src/
   App.jsx             state, keyboard, archive/undo, phone layout
   lib/api.js          fetch + SSE client (window.api)
   components/         InboxList, Reader, Avatar, Icons
-public/sw.js          service worker: push, badge, notification clicks
+public/sw.js          service worker: saved copy of the app, push, badge, notification clicks
 electron/
   main.js             thin shell: window, menu, badge, notifications
   lib/slack-signin.js Slack web sign-in for the mute session

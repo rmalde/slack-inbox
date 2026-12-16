@@ -523,7 +523,10 @@ function serveStatic(req, res) {
   let u;
   try { u = decodeURIComponent(new URL(req.url, 'http://x').pathname); } catch { u = '/'; }
   let file = path.normalize(path.join(DIST, u));
-  if (!file.startsWith(DIST) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(DIST, 'index.html');
+  const missing = !file.startsWith(DIST) || !fs.existsSync(file) || fs.statSync(file).isDirectory();
+  // A file from another version: never answer it with the page.
+  if (missing && u.startsWith('/assets/')) return json(res, 404, { error: 'not found' });
+  if (missing) file = path.join(DIST, 'index.html');
   const ext = path.extname(file);
   const immutable = file.includes(`${path.sep}assets${path.sep}`);
   res.writeHead(200, {

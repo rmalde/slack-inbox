@@ -2,9 +2,12 @@
 // a row shows its cached messages at once while a fresh copy loads behind
 // it, and the top of the inbox is prefetched so most rows are already warm.
 
+import { save, load } from './local';
+
 const cache = new Map(); // key -> messages
 const inflight = new Map(); // key -> Promise<result>
 const MAX = 300;
+const KEEP = 80; // conversations also kept on the device
 
 const tsn = (s) => parseFloat(s || 0);
 
@@ -21,6 +24,11 @@ export function freshFor(k, lastTs) {
   return tsn(ms[ms.length - 1].ts) >= tsn(lastTs) ? ms : null;
 }
 
+// Last session's messages, behind anything already loaded.
+export async function restore() {
+  for (const [k, ms] of (await load('messages')) || []) if (!cache.has(k)) cache.set(k, ms);
+}
+
 // One request per key at a time; the result lands in the cache.
 export function fetchInto(k, fn) {
   if (inflight.has(k)) return inflight.get(k);
@@ -29,6 +37,7 @@ export function fetchInto(k, fn) {
       cache.delete(k);
       cache.set(k, r.messages);
       if (cache.size > MAX) cache.delete(cache.keys().next().value);
+      save('messages', () => [...cache].slice(-KEEP));
     }
     return r;
   }).catch((e) => ({ ok: false, error: e.message })).finally(() => inflight.delete(k));
