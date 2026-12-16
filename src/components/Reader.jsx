@@ -479,10 +479,10 @@ export default function Reader({ item, dir, webConnected, onArchive, onUnread, o
             </button>
             <button type="button" className="tool agent" onClick={fixWithAgent} title="Fix with agent: create a task for it (⌘⇧C)"><SparkleIcon /> <span>Fix with agent</span></button>
             <button type="button" className="tool" onClick={() => ctx.openInSlack()} title="Open thread in Slack (⌘⇧A)"><ExternalIcon /></button>
-            <button type="button" className="tool" onClick={onUnread} title="Mark unread (u)"><UnreadIcon /></button>
-            <button type="button" className="tool primary" onClick={onArchive} title={item.archived ? 'Move to Inbox (⌘⇧E)' : 'Archive (⌘⇧E)'}>
+            {!item.virtual && <button type="button" className="tool" onClick={onUnread} title="Mark unread (u)"><UnreadIcon /></button>}
+            {!item.virtual && <button type="button" className="tool primary" onClick={onArchive} title={item.archived ? 'Move to Inbox (⌘⇧E)' : 'Archive (⌘⇧E)'}>
               <ArchiveIcon /> <span>{item.archived ? 'Unarchive' : 'Archive'}</span> <kbd>⌘⇧E</kbd>
-            </button>
+            </button>}
           </div>
         </header>
 

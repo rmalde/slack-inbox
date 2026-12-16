@@ -17,6 +17,7 @@ export const SearchIcon = I(<><circle cx="7" cy="7" r="4.5" /><path d="m10.5 10.
 export const SendIcon = I(<><path d="M8 13V3.5M3.5 7.5 8 3l4.5 4.5" /></>);
 export const ThreadIcon = I(<><path d="M2.5 4.5A1.5 1.5 0 0 1 4 3h8a1.5 1.5 0 0 1 1.5 1.5v5A1.5 1.5 0 0 1 12 11H7l-3 2.5V11a1.5 1.5 0 0 1-1.5-1.5Z" /></>);
 export const SmileIcon = I(<><circle cx="8" cy="8" r="5.8" /><path d="M5.8 9.6a2.8 2.8 0 0 0 4.4 0" /><path d="M6 6.4h.01M10 6.4h.01" strokeWidth="2" /></>);
+export const SortIcon = I(<path d="M2.5 4.5h11M4.5 8h7M6.5 11.5h3" />);
 export const CheckIcon = I(<path d="m3.5 8.5 3 3 6-7" />);
 export const SettingsIcon = I(<><circle cx="8" cy="8" r="2" /><path d="M8 1.8v1.6M8 12.6v1.6M14.2 8h-1.6M3.4 8H1.8M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1M12.4 12.4l-1.1-1.1M4.7 4.7 3.6 3.6" /></>);
 export const FileIcon = I(<><path d="M9 2H4.5A1.5 1.5 0 0 0 3 3.5v9A1.5 1.5 0 0 0 4.5 14h7a1.5 1.5 0 0 0 1.5-1.5V6Z" /><path d="M9 2v4h4" /></>);

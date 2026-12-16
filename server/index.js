@@ -93,6 +93,16 @@ function viewItem(it) {
   };
 }
 
+// A whole conversation by key ("C…:ch", "D…:dm") even when it has no row in
+// the inbox: what ⌘K opens.
+function itemFor(key) {
+  const it = store.items[key];
+  if (it) return it;
+  const m = /^([CDG][A-Z0-9]+):(dm|ch)$/.exec(key || '');
+  if (!m || !dir.convs[m[1]] || (dir.convKind(m[1]) === 'channel') !== (m[2] === 'ch')) return null;
+  return { key, channel: m[1], kind: m[2] === 'ch' ? 'channel' : 'dm', lastTs: '0', lastIncomingTs: '0', openedTs: '0', archivedTs: '0', lastText: '' };
+}
+
 function plain(text) {
   return String(text || '')
     .replace(/<@(\w+)(?:\|([^>]+))?>/g, (_m, id, l) => `@${l || dir.userName(id)}`)
@@ -241,7 +251,26 @@ route('GET', /^\/api\/list$/, () => { if (brain) brain.beginDecorate(); return {
 route('GET', /^\/api\/directory$/, () => {
   const channels = {};
   for (const [id, c] of Object.entries(dir.convs)) if (c.name && !c.im && !c.mpim) channels[id] = c.name;
-  return { users: dir.users, channels, me: store.meta.me, customEmoji };
+  const me = store.meta.me;
+  const convs = {}; // what ⌘K can open
+  for (const id of Object.keys(dir.convs)) {
+    const c = dir.convs[id];
+    convs[id] = { kind: dir.convKind(id), title: dir.convTitle(id, me), private: !!c.private, user: c.user || (c.members || []).find((u) => u !== me) || null };
+  }
+  return { users: dir.users, channels, convs, me, customEmoji };
+});
+route('POST', /^\/api\/jump$/, async (req) => {
+  const body = await readBody(req);
+  let channel = typeof body.channel === 'string' ? body.channel : null;
+  if (!channel) {
+    if (typeof body.user !== 'string' || !/^[UW][A-Z0-9]+$/.test(body.user)) return { ok: false, error: 'bad_target' };
+    const known = Object.entries(dir.convs).find(([, c]) => c.im && c.user === body.user);
+    channel = known ? known[0] : (await slack.call('conversations.open', { users: body.user }, { post: true })).channel.id;
+  }
+  await dir.ensureConv(channel);
+  const it = itemFor(`${channel}:${dir.convKind(channel) === 'channel' ? 'ch' : 'dm'}`);
+  if (!it) return { ok: false, error: 'channel_not_found' };
+  return { ok: true, item: store.items[it.key] ? viewItem(it) : { ...viewItem(it), unread: false, archived: false, virtual: true } };
 });
 route('GET', /^\/api\/settings$/, () => store.settings);
 route('POST', /^\/api\/settings$/, async (req) => {
@@ -255,7 +284,7 @@ route('POST', /^\/api\/sync$/, () => { sync.tick(); return { ok: true }; });
 
 // Messages
 route('GET', /^\/api\/items\/([^/]+)\/messages$/, async (_req, m) => {
-  const it = store.items[decodeURIComponent(m[1])];
+  const it = itemFor(decodeURIComponent(m[1]));
   if (!it) return { ok: false, error: 'gone' };
   return { ok: true, messages: await sync.messagesFor(it) };
 });
@@ -289,7 +318,7 @@ route('POST', /^\/api\/channel\/send$/, async (req) => {
 });
 route('POST', /^\/api\/items\/send$/, async (req) => {
   const { key, text } = await readBody(req);
-  const it = store.items[key];
+  const it = itemFor(key);
   if (!it || !text || !text.trim()) return { ok: false };
   const thread = it.kind === 'thread' ? it.threadTs : null;
   const t = await post(it.channel, text, thread);
@@ -326,7 +355,7 @@ route('POST', /^\/api\/items\/unarchive$/, async (req) => doArchive(keyList((awa
 // Links: Slack deep link (opens the app on Mac and iPhone), https permalink, Slack's canonical link.
 route('POST', /^\/api\/items\/link$/, async (req) => {
   const { key, ts: msgTs, threadTs, canonical } = await readBody(req);
-  const it = store.items[key];
+  const it = itemFor(key);
   if (!it) return { ok: false };
   const target = threadTs ? { kind: 'thread', channel: it.channel, threadTs } : it;
   const t = target.kind === 'thread' ? target.threadTs : target.lastTs;
@@ -338,7 +367,7 @@ route('POST', /^\/api\/items\/link$/, async (req) => {
 // Fix with agent: a prefilled task in the task system (and the old Claude Code deep link).
 route('POST', /^\/api\/agent\/fix$/, async (req) => {
   const { key, threadTs } = await readBody(req);
-  const it = store.items[key];
+  const it = itemFor(key);
   if (!it) return { ok: false, error: 'gone' };
   const target = threadTs ? { kind: 'thread', channel: it.channel, threadTs } : it;
   const raw = await sync.messagesFor(target, { limit: 40 });
