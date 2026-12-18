@@ -435,7 +435,7 @@ export default function Reader({ item, dir, webConnected, onArchive, onUnread, o
   const ctx = {
     webConnected,
     openExternal: (u) => window.api.openExternal(u),
-    openInSlack: (ts) => window.api.openInSlack({ key: item.key, ts }),
+    openInSlack: (ts) => window.api.openInSlack({ item, ts }),
   };
 
   const react = useReactions(setMessages, item.channel, dir.me);

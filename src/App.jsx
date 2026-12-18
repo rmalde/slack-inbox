@@ -82,6 +82,7 @@ export default function App() {
   useEffect(() => {
     (async () => {
       const [list, d] = await Promise.all([load('list'), load('directory'), restore()]);
+      if (d) window.api.useTeam(d.teamId);
       if (d && !loaded.current.dir) setDir({ ...EMPTY_DIR, ...d });
       if (!list || loaded.current.list) return;
       loaded.current.list = list.at;
@@ -320,7 +321,7 @@ export default function App() {
       const h = handlers.current;
       if (c === 'archive' && h.selected) h.archive([h.selected.key]);
       else if (c === 'unread') h.markUnread();
-      else if (c === 'open-slack' && h.selected) window.api.openInSlack({ key: h.selected.key });
+      else if (c === 'open-slack' && h.selected) window.api.openInSlack({ item: h.selected });
       else if (c === 'agent' && agentRef.current) agentRef.current();
       else if (c === 'agent-claude' && agentRef.current) agentRef.current(true);
       else if (c === 'refresh') window.api.syncNow();
@@ -359,7 +360,7 @@ export default function App() {
       else if (k === 'k' || k === 'ArrowUp') { e.preventDefault(); h.move(-1); }
       else if (k === 'u') { e.preventDefault(); h.markUnread(); }
       else if (k === 'z') { e.preventDefault(); h.undo(); }
-      else if (k === 'o' && h.selected) { e.preventDefault(); window.api.openInSlack({ key: h.selected.key }); }
+      else if (k === 'o' && h.selected) { e.preventDefault(); window.api.openInSlack({ item: h.selected }); }
       else if (k === 'm') { e.preventDefault(); h.toggleMute(); }
       else if ((k === 'r' || k === 'Enter') && composerRef.current) { e.preventDefault(); composerRef.current.focus(); }
       else if (k === '/') { e.preventDefault(); searchRef.current && searchRef.current.focus(); }

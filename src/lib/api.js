@@ -5,8 +5,11 @@
 // opening slack:// links.
 
 const shell = typeof window !== 'undefined' ? window.shell || null : null;
+import { deepLink } from './slacklink';
+
 const listeners = new Map(); // channel -> Set(cb)
 let clientId = null;
+let team = null; // Slack workspace id, for slack:// links
 
 function emit(channel, ...args) {
   for (const cb of listeners.get(channel) || []) { try { cb(...args); } catch (e) { console.error(e); } }
@@ -176,7 +179,7 @@ export const isShell = !!shell;
 
 const api = {
   list: () => get('/api/list'),
-  directory: () => get('/api/directory'),
+  directory: () => get('/api/directory').then((d) => { if (d && d.teamId) team = d.teamId; return d; }),
   messages: (key) => get(`/api/items/${encodeURIComponent(key)}/messages`),
   threadMessages: (a) => post('/api/thread/messages', a),
   threadSend: (a) => post('/api/thread/send', a),
@@ -189,8 +192,12 @@ const api = {
   unarchive: (keys) => post('/api/items/unarchive', { keys }),
   send: (a) => post('/api/items/send', a),
   react: (a) => post('/api/react', a),
-  async openInSlack({ key, ts }) {
-    const r = await post('/api/items/link', { key, ts });
+  // Opens at once from the row the app already has; only asks the server when
+  // the workspace isn't known yet.
+  useTeam: (t) => { if (t) team = t; },
+  async openInSlack({ item, ts }) {
+    if (team && item) { openUrl(deepLink(team, item, ts)); return true; }
+    const r = await post('/api/items/link', { key: item.key, ts });
     if (r.ok) openUrl(r.deepLink);
     return r.ok;
   },
