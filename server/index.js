@@ -13,6 +13,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const zlib = require('zlib');
 const { Pool } = require('pg');
 
 const slack = require('./lib/slack');
@@ -21,6 +22,7 @@ const { PgStore } = require('./lib/pgstore');
 const { Directory } = require('./lib/directory');
 const { Sync } = require('./lib/sync');
 const { Brain } = require('./lib/brain');
+const { createListDiff } = require('./lib/listdiff');
 const { WebSession } = require('./lib/websession');
 const { SocketMode } = require('./lib/socket-mode');
 const { Notifier } = require('./lib/push');
@@ -204,9 +206,17 @@ function archiveGesture(fields) {
 
 // ---- HTTP ----------------------------------------------------------------------------
 
-const json = (res, status, body) => {
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-  res.end(JSON.stringify(body));
+// Large answers (the list is megabytes) go out gzipped when the client takes it.
+const json = (res, status, body, req) => {
+  const text = JSON.stringify(body);
+  const headers = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', Vary: 'Accept-Encoding' };
+  if (req && text.length > 4096 && /\bgzip\b/.test(req.headers['accept-encoding'] || '')) {
+    res.writeHead(status, { ...headers, 'Content-Encoding': 'gzip' });
+    res.end(zlib.gzipSync(text, { level: 5 }));
+    return;
+  }
+  res.writeHead(status, headers);
+  res.end(text);
 };
 
 async function readBody(req, limit = 1 << 20) {
@@ -247,7 +257,14 @@ const routes = [];
 const route = (method, pattern, handler) => routes.push({ method, pattern, handler });
 
 // UI
-route('GET', /^\/api\/list$/, () => { if (brain) brain.beginDecorate(); return { items: Object.values(store.items).filter(visible).map(viewItem), status: statusPayload() }; });
+// The list, or with ?since=<rev> only the rows that changed since then (and the
+// keys that left): a new message costs one row, not megabytes.
+const listDiff = createListDiff();
+route('GET', /^\/api\/list$/, (req) => {
+  if (brain) brain.beginDecorate();
+  const since = new URL(req.url, 'http://x').searchParams.get('since');
+  return { ...listDiff(Object.values(store.items).filter(visible).map(viewItem), since), status: statusPayload() };
+});
 route('GET', /^\/api\/directory$/, () => {
   const channels = {};
   for (const [id, c] of Object.entries(dir.convs)) if (c.name && !c.im && !c.mpim) channels[id] = c.name;
@@ -553,7 +570,7 @@ function createServer(authenticate) {
         for (const r of routes) {
           if (r.method !== req.method) continue;
           const m = r.pattern.exec(pathname);
-          if (m) return json(res, 200, await r.handler(req, m, who));
+          if (m) return json(res, 200, await r.handler(req, m, who), req);
         }
         return json(res, 404, { error: 'not found' });
       }

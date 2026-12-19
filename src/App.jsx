@@ -16,6 +16,31 @@ const IS_MAC = /Mac/.test(navigator.platform);
 const tsNum = (s) => parseFloat(s || 0);
 const sortKey = (i) => tsNum(i.lastIncomingTs !== '0' ? i.lastIncomingTs : i.lastTs);
 
+// Rows that didn't change keep their old object, so the list redraws only the
+// rows that did (Row is memoized).
+function keepSame(prev, next) {
+  const old = new Map(prev.map((i) => [i.key, i]));
+  return next.map((i) => {
+    const o = old.get(i.key);
+    return o && JSON.stringify(o) === JSON.stringify(i) ? o : i;
+  });
+}
+
+function applyChanges(prev, changed, removed) {
+  if (!changed.length && !removed.length) return prev;
+  const byKey = new Map(changed.map((i) => [i.key, i]));
+  const gone = new Set(removed);
+  const out = [];
+  for (const i of prev) {
+    if (gone.has(i.key)) continue;
+    const c = byKey.get(i.key);
+    if (c) byKey.delete(i.key);
+    out.push(c || i);
+  }
+  for (const c of byKey.values()) out.push(c);
+  return out;
+}
+
 function loadPref(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } }
 function savePref(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* ignore */ } }
 
@@ -45,6 +70,7 @@ export default function App() {
   const [switching, setSwitching] = useState(false);
   // A conversation opened with ⌘K that has no row in the inbox.
   const [jumped, setJumped] = useState(null);
+  const selectRow = useCallback((k) => { setSelectedKey(k); setReaderOpen(true); }, []);
   const [sortPref, setSortPref] = useState(() => loadPref('sort', 'relevance'));
 
   // Set while the server can't be reached: when the list on screen is from.
@@ -54,13 +80,16 @@ export default function App() {
   const refresh = useCallback(async () => {
     clearTimeout(loaded.current.retry);
     try {
-      const r = await window.api.list();
-      if (!r.items) throw new Error(r.error);
+      // After the first answer, ask only for what changed.
+      const r = await window.api.list(loaded.current.rev);
+      if (!r.items && !r.changed) throw new Error(r.error);
       loaded.current.list = Date.now();
-      setItems(r.items);
+      loaded.current.rev = r.rev;
+      let next;
+      setItems((prev) => (next = r.items ? keepSame(prev, r.items) : applyChanges(prev, r.changed, r.removed)));
       setStatus(r.status);
       setOffline(null);
-      save('list', { items: r.items, status: r.status, at: Date.now() });
+      save('list', () => ({ items: next, status: r.status, at: Date.now() }));
     } catch {
       setOffline({ at: loaded.current.list });
       clearTimeout(loaded.current.retry);
@@ -386,7 +415,7 @@ export default function App() {
         sections={sections}
         dir={dir}
         selectedKey={selectedKey}
-        onSelect={(k) => { setSelectedKey(k); setReaderOpen(true); }}
+        onSelect={selectRow}
         view={view}
         setView={setView}
         query={query}
@@ -447,6 +476,7 @@ export default function App() {
 
       {selected ? (
         <Reader
+          key={selected.key}
           item={selected}
           dir={dir}
           webConnected={status && status.webConnected}
