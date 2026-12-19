@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import Avatar from './Avatar';
 import Reactions from './Reactions';
 import { Mrkdwn, Emoji, plain } from '../lib/mrkdwn';
-import { msgTime, dayLabel, dayKey, fullTime } from '../lib/format';
+import { msgTime, dayLabel, dayKey, fullTime, replyLabel } from '../lib/format';
 import { cached, freshFor, fetchInto, itemKey, threadKey, convKey } from '../lib/msgcache';
 import { ArchiveIcon, UnreadIcon, ExternalIcon, MuteIcon, BellIcon, SendIcon, ThreadIcon, FileIcon, HashIcon, LockIcon, CloseIcon, ChevronIcon, SparkleIcon } from './Icons';
 
@@ -81,7 +81,10 @@ function Message({ m, dir, ctx, compact, isRoot, onReact, onOpenThread, isNew, a
             {m.replyUsers && m.replyUsers.length > 0
               ? <span className="thread-faces">{m.replyUsers.map((u) => <Avatar key={u} user={u} dir={dir} size={22} />)}</span>
               : <ThreadIcon size={13} />}
-            {m.replyCount} {m.replyCount === 1 ? 'reply' : 'replies'}
+            <span className="tc-count">{m.replyCount} {m.replyCount === 1 ? 'reply' : 'replies'}</span>
+            {m.latestReply && <span className="tc-last">Last reply {replyLabel(m.latestReply)}</span>}
+            <span className="tc-view">View thread</span>
+            <ChevronIcon size={12} className="tc-chev" />
           </button>
         )}
       </div>

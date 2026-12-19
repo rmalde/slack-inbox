@@ -18,6 +18,16 @@ export function msgTime(ts) {
   return toDate(ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }
 
+// "today at 4:44 PM", "yesterday at 9:15 AM", "Dec 12": Slack's last-reply label.
+export function replyLabel(ts) {
+  const d = toDate(ts);
+  const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(d).setHours(0, 0, 0, 0)) / 864e5);
+  const t = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  if (days === 0) return `today at ${t}`;
+  if (days === 1) return `yesterday at ${t}`;
+  return d.toLocaleDateString([], { month: 'short', day: 'numeric', ...(d.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) });
+}
+
 export function dayLabel(ts) {
   const d = toDate(ts);
   const now = new Date();

@@ -12,7 +12,8 @@ export default function Avatar({ user, dir, size = 36, botName, botIcon, channel
     );
   }
   const u = user && dir.users[user];
-  const src = botIcon || (u && u.avatar);
+  // A person's own photo wins: messages they send through an app carry the app's icon.
+  const src = (u && u.avatar) || botIcon;
   const name = (u && u.name) || botName || '?';
   if (src && !broken) {
     return <img className="avatar" src={src} alt="" width={size} height={size} style={{ width: size, height: size }} onError={() => setBroken(true)} draggable={false} />;
