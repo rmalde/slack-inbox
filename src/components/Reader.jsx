@@ -339,7 +339,8 @@ function ThreadPanel({ channel, threadTs, dir, ctx, onClose, title }) {
 }
 
 export default function Reader({ item, dir, webConnected, onArchive, onUnread, onToggleMute, onFixWithAgent, agentRef, onCopyLink, copyLinkRef, composerRef, onAfterSend, onBack }) {
-  const [messages, setMessages] = useState(null);
+  // Up-to-date saved messages show at once; otherwise the loading skeleton.
+  const [messages, setMessages] = useState(() => (item ? freshFor(itemKey(item.key), item.lastTs) : null));
   const [error, setError] = useState(null);
   const [panel, setPanel] = useState(null); // { threadTs } of an open side thread
   // Conversation mode: the thread's whole channel/DM, opened from the header.

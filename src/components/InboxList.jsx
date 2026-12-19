@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Avatar from './Avatar';
 import SortMenu from './SortMenu';
 import { plain } from '../lib/mrkdwn';
@@ -18,11 +18,9 @@ function who(dir, id, botName, me) {
   return (u && u.name) || botName || 'Someone';
 }
 
-function Row({ it, dir, selected, onSelect }) {
-  const ref = useRef(null);
-  useEffect(() => {
-    if (selected && ref.current) ref.current.scrollIntoView({ block: 'nearest' });
-  }, [selected]);
+// Memoized: a click changes two rows, not the thousands in the list.
+const Row = React.memo(function Row({ it, dir, selected, onSelect, measure }) {
+  const ref = useCallback((el) => measure(it.key, el), [it.key, measure]);
 
   const isChannel = it.convKind === 'channel';
   const threadInDm = !isChannel && it.kind === 'thread';
@@ -36,6 +34,7 @@ function Row({ it, dir, selected, onSelect }) {
       ref={ref}
       type="button"
       className={`row${selected ? ' selected' : ''}${it.unread ? ' unread' : ''}`}
+      onMouseDown={(e) => { if (e.button === 0) onSelect(it.key); }}
       onClick={() => onSelect(it.key)}
       data-key={it.key}
     >
@@ -80,7 +79,7 @@ function Row({ it, dir, selected, onSelect }) {
       </div>
     </button>
   );
-}
+});
 
 export default function InboxList({ sections, dir, selectedKey, onSelect, view, setView, query, setQuery, counts, onArchiveAll, collapsed, toggleCollapsed, status, searchRef, sort, setSort }) {
   // The filter lives in the toolbar: a magnifier that turns the tabs into an
@@ -95,6 +94,97 @@ export default function InboxList({ sections, dir, selectedKey, onSelect, view, 
   }, [searchRef]);
   useEffect(() => { if (searchOpen && inputRef.current) inputRef.current.focus(); }, [searchOpen]);
   const closeSearch = () => { setQuery(''); setSearchOpen(false); };
+
+  // Only the rows near the screen are drawn (the list can hold thousands).
+  // Heights are measured once drawn; until then they're estimated.
+  const heights = useRef(new Map());
+  const [view_, setView_] = useState({ top: 0, height: 900 });
+  const [measured, setMeasured] = useState(0);
+  const remeasure = useRef(0);
+  const ro = useMemo(() => new ResizeObserver((entries) => {
+    let changed = false;
+    for (const e of entries) {
+      const k = e.target.dataset.key;
+      const h = e.target.offsetHeight;
+      if (k && h && heights.current.get(k) !== h) { heights.current.set(k, h); changed = true; }
+    }
+    if (changed && !remeasure.current) remeasure.current = requestAnimationFrame(() => { remeasure.current = 0; setMeasured((n) => n + 1); });
+  }), []);
+  useEffect(() => () => ro.disconnect(), [ro]);
+  const nodes = useRef(new Map());
+  const measure = useCallback((key, el) => {
+    const old = nodes.current.get(key);
+    if (old && old !== el) ro.unobserve(old);
+    if (el) { nodes.current.set(key, el); ro.observe(el); } else nodes.current.delete(key);
+  }, [ro]);
+  const scrollT = useRef(0);
+  const onScroll = () => {
+    if (scrollT.current) return;
+    scrollT.current = requestAnimationFrame(() => {
+      scrollT.current = 0;
+      const el = scrollRef.current;
+      if (el) setView_({ top: el.scrollTop, height: el.clientHeight });
+    });
+  };
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return undefined;
+    const r = new ResizeObserver(() => setView_({ top: el.scrollTop, height: el.clientHeight }));
+    r.observe(el);
+    return () => r.disconnect();
+  }, []);
+
+  const heightOf = (it) => heights.current.get(it.key)
+    || 56 + (it.kind === 'thread' ? 19 : 0) + (it.urgentUntil || ((it.mention || it.newCount > 1) && it.unread) ? 24 : 0);
+  // Where each section's rows sit, and which of them to draw.
+  const layout = useMemo(() => {
+    const out = {};
+    let y = 4;
+    for (const s of sections) {
+      if (sections.length > 1) y += 30;
+      const tops = new Array(s.items.length + 1);
+      tops[0] = y;
+      if (!collapsed[s.id]) for (let i = 0; i < s.items.length; i++) tops[i + 1] = tops[i] + heightOf(s.items[i]);
+      else tops.fill(y);
+      out[s.id] = tops;
+      y = tops[s.items.length] + (!collapsed[s.id] && !s.items.length && sections.length > 1 ? 40 : 0);
+    }
+    return out;
+  }, [sections, collapsed, measured]); // eslint-disable-line react-hooks/exhaustive-deps
+  const AHEAD = 800;
+  const win = useMemo(() => {
+    const lo = view_.top - AHEAD;
+    const hi = view_.top + view_.height + AHEAD;
+    const res = { sections: {} };
+    for (const s of sections) {
+      const t = layout[s.id];
+      const n = s.items.length;
+      let from = 0;
+      while (from < n && t[from + 1] < lo) from++;
+      let to = from;
+      while (to < n && t[to] < hi) to++;
+      res.sections[s.id] = { from, to, before: t[from] - t[0], after: t[n] - t[to] };
+    }
+    return res;
+  }, [sections, layout, view_]);
+
+  // Keep the selection on screen (j/k, ⌘↓), even when its row isn't drawn yet.
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el || !selectedKey) return;
+    for (const s of sections) {
+      const i = s.items.findIndex((x) => x.key === selectedKey);
+      if (i < 0 || collapsed[s.id]) continue;
+      const t = layout[s.id];
+      const head = sections.length > 1 ? 30 : 0;
+      if (t[i] - head < el.scrollTop) el.scrollTop = t[i] - head;
+      else if (t[i + 1] > el.scrollTop + el.clientHeight) el.scrollTop = t[i + 1] - el.clientHeight;
+      else return;
+      // Draw the rows there now, not on the next scroll event.
+      setView_({ top: el.scrollTop, height: el.clientHeight });
+      return;
+    }
+  }, [selectedKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <aside className="list-pane">
@@ -129,7 +219,7 @@ export default function InboxList({ sections, dir, selectedKey, onSelect, view, 
           )}
         </div>
       </header>
-      <div className="list-scroll" ref={scrollRef}>
+      <div className="list-scroll" ref={scrollRef} onScroll={onScroll}>
         {sections.map((s) => (
           <section key={s.id} className="list-section">
             {sections.length > 1 && (
@@ -146,9 +236,18 @@ export default function InboxList({ sections, dir, selectedKey, onSelect, view, 
                 )}
               </div>
             )}
-            {!collapsed[s.id] && s.items.map((it) => (
-              <Row key={it.key} it={it} dir={dir} selected={it.key === selectedKey} onSelect={onSelect} />
-            ))}
+            {!collapsed[s.id] && (() => {
+              const w = win.sections[s.id];
+              return (
+                <>
+                  <div style={{ height: w.before }} />
+                  {s.items.slice(w.from, w.to).map((it) => (
+                    <Row key={it.key} it={it} dir={dir} selected={it.key === selectedKey} onSelect={onSelect} measure={measure} />
+                  ))}
+                  <div style={{ height: w.after }} />
+                </>
+              );
+            })()}
             {!collapsed[s.id] && !s.items.length && sections.length > 1 && <div className="section-empty">{s.empty}</div>}
           </section>
         ))}

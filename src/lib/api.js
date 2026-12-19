@@ -178,7 +178,7 @@ export const isShell = !!shell;
 // ---- the API the components call ---------------------------------------------------------
 
 const api = {
-  list: () => get('/api/list'),
+  list: (since) => get(since ? `/api/list?since=${encodeURIComponent(since)}` : '/api/list'),
   directory: () => get('/api/directory').then((d) => { if (d && d.teamId) team = d.teamId; return d; }),
   messages: (key) => get(`/api/items/${encodeURIComponent(key)}/messages`),
   threadMessages: (a) => post('/api/thread/messages', a),
