@@ -315,7 +315,10 @@ kbd {
 .react-card .emoji { font-size: 36px; line-height: 1.15; }
 .thread-faces { display: inline-flex; gap: 3px; margin-right: 2px; }
 .thread-faces .avatar { border-radius: 5px; }
-.thread-chip { display: inline-flex; align-items: center; gap: 6px; margin-top: 4px; height: 30px; padding: 0 8px 0 4px; margin-left: -4px; border-radius: 6px; color: var(--link); font-weight: 700; font-size: 13px; transition: transform 140ms var(--ease-out), background-color 150ms ease, box-shadow 150ms ease; }
+.thread-chip { display: flex; align-items: center; gap: 6px; width: min(100%, 600px); margin-top: 4px; height: 32px; padding: 0 10px 0 4px; margin-left: -4px; border-radius: 6px; color: var(--link); font-weight: 700; font-size: 13px; text-align: left; }
+.tc-last, .tc-view { font-weight: 400; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tc-view { display: none; }
+.tc-chev { margin-left: auto; flex: none; color: var(--text-3); opacity: 0; }
 
 .msg-tools {
   position: absolute; right: 16px; top: -14px; display: flex; align-items: center; gap: 0; padding: 2px;
@@ -432,6 +435,9 @@ kbd {
   .reaction:hover { box-shadow: inset 0 0 0 1px var(--text-3); }
   .reaction.mine:hover { box-shadow: inset 0 0 0 1px var(--link); }
   .thread-chip:hover { background: var(--reader-bg); box-shadow: inset 0 0 0 1px var(--line-strong); }
+  .thread-chip:hover .tc-last { display: none; }
+  .thread-chip:hover .tc-view { display: inline; }
+  .thread-chip:hover .tc-chev { opacity: 1; }
   .pop-item:hover, .toggle-row:hover { background: var(--hover); }
   .toast button:hover { background: rgba(255,255,255,0.1); }
   .file-chip:hover { color: var(--text); }
