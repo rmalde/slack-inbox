@@ -4,7 +4,6 @@
 // the Claude desktop app via its deep link (claude://code/new?q=…&folder=…),
 // with the thread, its permalink, and how to reply already in the prompt.
 
-const os = require('os');
 const path = require('path');
 
 const PROMPT_CAP = 14000; // the app truncates ?q= at 14336 chars
@@ -36,6 +35,8 @@ function deepLink(prompt, folder) {
   return `claude://code/new?${q}`;
 }
 
-const defaultFolder = () => path.join(os.homedir(), 'tech');
+// On the Mac that opens the link, not on this server. Absolute, so nothing has
+// to expand ~. Override with AGENT_FOLDER.
+const DEFAULT_FOLDER = '/Users/ronak/tech';
 
-module.exports = { promptFor, deepLink, defaultFolder };
+module.exports = { promptFor, deepLink, DEFAULT_FOLDER };

@@ -206,17 +206,11 @@ const api = {
     if (!r.ok) return r;
     try { await navigator.clipboard.writeText(r.url); return { ok: true }; } catch { return { ok: false }; }
   },
-  // ⌘⇧C: a prefilled task in the task system (its agent picks it up);
-  // ⌥⌘⇧C in the Mac shell: a Claude Code session, as before.
-  async fixWithAgent({ key, threadTs, claude = false }) {
-    // Open the window first, inside the click, so it is not blocked as a popup.
-    const win = !shell && !claude ? window.open('about:blank', '_blank') : null;
+  // ⌘⇧C: a new Claude Code session, prefilled with the thread.
+  async fixWithAgent({ key, threadTs }) {
     const r = await post('/api/agent/fix', { key, threadTs });
-    if (!r.ok) { if (win) win.close(); return r; }
-    const url = claude ? r.claudeUrl : r.taskUrl;
-    if (!url) { if (win) win.close(); return { ok: false, error: 'TASK_OWNER_URL is not set' }; }
-    if (win) win.location.href = url; else openUrl(url);
-    return { ok: true, target: claude ? 'claude' : 'task' };
+    if (r.ok) openUrl(r.claudeUrl);
+    return r;
   },
   async toggleMute(channel) { return (await post('/api/mute/toggle', { channel })).muted; },
   async signIn() {

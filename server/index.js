@@ -381,7 +381,7 @@ route('POST', /^\/api\/items\/link$/, async (req) => {
   return { ok: true, url, deepLink: sync.deepLink(target, msgTs), permalink: sync.permalink(target, msgTs) };
 });
 
-// Fix with agent: a prefilled task in the task system (and the old Claude Code deep link).
+// Fix with agent: a link that opens a new Claude Code session with the thread in the prompt.
 route('POST', /^\/api\/agent\/fix$/, async (req) => {
   const { key, threadTs } = await readBody(req);
   const it = itemFor(key);
@@ -397,16 +397,9 @@ route('POST', /^\/api\/agent\/fix$/, async (req) => {
   const v = viewItem(it);
   const where = v.convKind === 'im' ? `DM with ${v.title}` : v.convKind === 'mpim' ? `group DM (${v.title})` : `${target.kind === 'thread' ? 'thread in ' : ''}${v.title}`;
   const permalink = sync.permalink(target, target.threadTs);
-  const conversation = conversationKey(it, threadTs);
-  const first = plain((target.kind === 'thread' ? (raw[0] && raw[0].text) : (raw.at(-1) && raw.at(-1).text)) || v.lastText).replace(/\s+/g, ' ').trim();
-  const title = `Slack: ${where} — ${first}`.slice(0, 120);
-  let body = messages.map((m) => `${m.who} (${m.when}): ${m.text || '[attachment]'}`).join('\n');
-  if (body.length > 8000) body = '…\n' + body.slice(-8000);
-  const notes = `Fix this for me. It came in on Slack.\n\nWhere: ${where}\nLink: ${permalink}\nConversation: ${conversation}\n\n${body}`;
-  const taskUrl = env.TASK_OWNER_URL ? `${env.TASK_OWNER_URL.replace(/\/$/, '')}/#new?${new URLSearchParams({ title, notes })}` : null;
-  const folder = env.AGENT_FOLDER || '~/tech';
+  const folder = env.AGENT_FOLDER || agent.DEFAULT_FOLDER;
   const claudeUrl = agent.deepLink(agent.promptFor({ where, permalink, channel: it.channel, threadTs: target.kind === 'thread' ? target.threadTs : null, messages, folder }), folder);
-  return { ok: true, taskUrl, claudeUrl, title, notes, conversation };
+  return { ok: true, claudeUrl };
 });
 
 // Mute & hide, here and in Slack (needs the web session; local-only otherwise).

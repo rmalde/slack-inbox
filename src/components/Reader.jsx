@@ -417,7 +417,7 @@ export default function Reader({ item, dir, webConnected, onArchive, onUnread, o
   const backToThread = () => { setConv(false); setPanel(null); };
   // ⌘⇧C / the button: hand the open side-panel thread if there is one,
   // otherwise this row, to an agent (a task; ⌥⌘⇧C in the Mac app: Claude Code).
-  const fixWithAgent = (claude) => onFixWithAgent(panel ? panel.threadTs : null, claude === true);
+  const fixWithAgent = () => onFixWithAgent(panel ? panel.threadTs : null);
   if (agentRef) agentRef.current = fixWithAgent;
   if (copyLinkRef) copyLinkRef.current = () => onCopyLink(panel ? panel.threadTs : null);
 
@@ -488,7 +488,7 @@ export default function Reader({ item, dir, webConnected, onArchive, onUnread, o
             <button type="button" className="tool" onClick={onToggleMute} title={item.muted ? 'Unmute (⌘⇧M)' : 'Mute & hide, here and in Slack (⌘⇧M)'}>
               {item.muted ? <BellIcon /> : <MuteIcon />}
             </button>
-            <button type="button" className="tool agent" onClick={fixWithAgent} title="Fix with agent: create a task for it (⌘⇧C)"><SparkleIcon /> <span>Fix with agent</span></button>
+            <button type="button" className="tool agent" onClick={fixWithAgent} title="Fix with agent: open it in Claude Code (⌘⇧C)"><SparkleIcon /> <span>Fix with agent</span></button>
             <button type="button" className="tool" onClick={() => ctx.openInSlack()} title="Open thread in Slack (⌘⇧A)"><ExternalIcon /></button>
             {!item.virtual && <button type="button" className="tool" onClick={onUnread} title="Mark unread (u)"><UnreadIcon /></button>}
             {!item.virtual && <button type="button" className="tool primary" onClick={onArchive} title={item.archived ? 'Move to Inbox (⌘⇧E)' : 'Archive (⌘⇧E)'}>
