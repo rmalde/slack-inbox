@@ -118,7 +118,6 @@ function buildMenu() {
         { label: 'Mark Unread', accelerator: 'CmdOrCtrl+Shift+U', click: to('cmd', 'unread') },
         { label: 'Open Thread in Slack', accelerator: 'CmdOrCtrl+Shift+A', click: to('cmd', 'open-slack') },
         { label: 'Fix with Agent', accelerator: 'CmdOrCtrl+Shift+C', click: to('cmd', 'agent') },
-        { label: 'Fix in Claude Code', accelerator: 'CmdOrCtrl+Alt+Shift+C', click: to('cmd', 'agent-claude') },
         { label: 'Copy Link to Thread', accelerator: 'CmdOrCtrl+Shift+L', click: to('cmd', 'copy-link') },
         { label: 'Mute Channel', accelerator: 'CmdOrCtrl+Shift+M', click: to('cmd', 'mute') },
         { type: 'separator' },

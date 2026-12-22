@@ -294,13 +294,12 @@ export default function App() {
     move(1);
   };
 
-  // ⌘⇧C: a prefilled task in the task system; ⌥⌘⇧C (Mac app): Claude Code.
-  const fixWithAgent = async (threadTs, claude = false) => {
+  // ⌘⇧C: a new Claude Code session, prefilled with the thread.
+  const fixWithAgent = async (threadTs) => {
     if (!selected) return;
-    showToast(claude ? 'Opening in Claude Code…' : 'Creating a task…');
-    const r = await window.api.fixWithAgent({ key: selected.key, threadTs, claude });
-    if (!r.ok) showToast(`Couldn’t hand this to an agent · ${r.error}`);
-    else showToast(claude ? 'Opened a new Claude Code session' : 'Opened a new task for the agent');
+    showToast('Opening in Claude Code…');
+    const r = await window.api.fixWithAgent({ key: selected.key, threadTs });
+    showToast(r.ok ? 'Opened a new Claude Code session' : `Couldn’t open Claude Code · ${r.error}`);
   };
 
   const signIn = async () => {
@@ -351,8 +350,8 @@ export default function App() {
       if (c === 'archive' && h.selected) h.archive([h.selected.key]);
       else if (c === 'unread') h.markUnread();
       else if (c === 'open-slack' && h.selected) window.api.openInSlack({ item: h.selected });
-      else if (c === 'agent' && agentRef.current) agentRef.current();
-      else if (c === 'agent-claude' && agentRef.current) agentRef.current(true);
+      // 'agent-claude' is a menu item in older Mac shells.
+      else if ((c === 'agent' || c === 'agent-claude') && agentRef.current) agentRef.current();
       else if (c === 'refresh') window.api.syncNow();
       else if (c === 'copy-link' && copyLinkRef.current) copyLinkRef.current();
       else if (c === 'mute') h.toggleMute();
