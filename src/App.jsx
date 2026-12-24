@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { prefetch, restore } from './lib/msgcache';
 import { save, load } from './lib/local';
+import { createPending } from './lib/pending';
 import { rememberPlace, resumePlace } from './lib/update';
 import { msgTime } from './lib/format';
 import InboxList from './components/InboxList';
@@ -45,7 +46,11 @@ function loadPref(k, d) { try { const v = localStorage.getItem(k); return v ? JS
 function savePref(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* ignore */ } }
 
 export default function App() {
-  const [items, setItems] = useState([]);
+  // The server's rows, and on screen: those with your latest archives applied.
+  const [rows, setRows] = useState([]);
+  const [pending] = useState(createPending);
+  const [pendingN, setPendingN] = useState(0); // bumped when `pending` changes
+  const items = useMemo(() => pending.apply(rows), [rows, pending, pendingN]);
   const [status, setStatus] = useState(null);
   const [dir, setDir] = useState(EMPTY_DIR);
   const [view, setViewRaw] = useState(RESUME.view || 'inbox');
@@ -79,18 +84,22 @@ export default function App() {
 
   const refresh = useCallback(async () => {
     clearTimeout(loaded.current.retry);
+    const started = pending.startRefresh();
     try {
       // After the first answer, ask only for what changed.
       const r = await window.api.list(loaded.current.rev);
       if (!r.items && !r.changed) throw new Error(r.error);
+      if (!pending.accept(started)) return;
       loaded.current.list = Date.now();
       loaded.current.rev = r.rev;
       let next;
-      setItems((prev) => (next = r.items ? keepSame(prev, r.items) : applyChanges(prev, r.changed, r.removed)));
+      setPendingN((n) => n + 1);
+      setRows((prev) => (next = r.items ? keepSame(prev, r.items) : applyChanges(prev, r.changed, r.removed)));
       setStatus(r.status);
       setOffline(null);
       save('list', () => ({ items: next, status: r.status, at: Date.now() }));
     } catch {
+      if (pending.isStale(started)) return;
       setOffline({ at: loaded.current.list });
       clearTimeout(loaded.current.retry);
       loaded.current.retry = setTimeout(refresh, 5000);
@@ -115,7 +124,7 @@ export default function App() {
       if (d && !loaded.current.dir) setDir({ ...EMPTY_DIR, ...d });
       if (!list || loaded.current.list) return;
       loaded.current.list = list.at;
-      setItems(list.items);
+      setRows(list.items);
       setStatus(list.status);
       setOffline((o) => o && { at: list.at });
     })();
@@ -239,25 +248,27 @@ export default function App() {
     if (!first) return;
     const unarchiving = first.archived;
     if (keys.includes(selectedKey)) { setSelectedKey(neighborAfter(keys)); if (narrow) setReaderOpen(false); }
-    // Optimistic: flip locally, then persist.
-    setItems((xs) => xs.map((x) => (keys.includes(x.key) ? { ...x, archived: !unarchiving, unread: unarchiving ? x.unread : false } : x)));
-    // Put the rows back if the server didn't take it.
-    const persist = (call, archived) => call.catch((e) => ({ ok: false, error: e.message })).then((r) => {
-      if (!r || r.ok !== false) return;
-      setItems((xs) => xs.map((x) => (keys.includes(x.key) ? { ...x, archived: !archived } : x)));
-      showToast(`Couldn’t ${archived ? 'archive' : 'move to Inbox'} · ${r.error}`);
-    });
-    if (unarchiving) {
-      persist(window.api.unarchive(keys), false);
-      showToast(label || 'Moved to Inbox');
-    } else {
-      persist(window.api.archive(keys), true);
-      showToast(label || 'Archived', () => {
-        persist(window.api.unarchive(keys), false);
-        setItems((xs) => xs.map((x) => (keys.includes(x.key) ? { ...x, archived: false } : x)));
-        setSelectedKey(prevSel);
+    // Show it now, then save it. Changes to the same rows go out in order, so
+    // a quick undo can't reach the server before its archive.
+    let last = Promise.resolve();
+    const change = (archived) => {
+      const op = pending.begin(keys, archived);
+      setPendingN((n) => n + 1);
+      const send = () => (archived ? window.api.archive(keys) : window.api.unarchive(keys));
+      last = last.then(send).catch((e) => ({ ok: false, error: e.message })).then((r) => {
+        if (r && r.ok === false) {
+          if (!pending.failed(op)) return;
+          setPendingN((n) => n + 1);
+          showToast(`Couldn’t ${archived ? 'archive' : 'move to Inbox'} · ${r.error}`);
+        } else {
+          pending.saved(op);
+          refresh();
+        }
       });
-    }
+    };
+    change(!unarchiving);
+    if (unarchiving) showToast(label || 'Moved to Inbox');
+    else showToast(label || 'Archived', () => { change(false); setSelectedKey(prevSel); });
   };
 
   const undo = () => {
