@@ -170,6 +170,11 @@ async function refreshMutes() {
   }
 }
 
+async function refreshGroups() {
+  if (!web.connected) return;
+  try { await sync.setMyGroups(await web.groupsOf(store.meta.me)); } catch (e) { log('groups', e.message); }
+}
+
 async function onSlackEvent(ev) {
   if (ev.type === 'message') {
     const inner = ev.subtype === 'message_changed' ? ev.message : ev.subtype === 'message_deleted' ? ev.previous_message : ev;
@@ -588,6 +593,7 @@ function startSlack() {
   (async () => {
     try { await sync.init(); broadcast('directory-changed'); } catch (e) { sync.status.error = e.message; changed(); }
     await refreshMutes();
+    refreshGroups();
     await sync.tick(); // catch up since the last message we saw (seeds only with SEED_ON_EMPTY=1)
     if (env.SLACK_APP_TOKEN) {
       socket = new SocketMode({ appToken: env.SLACK_APP_TOKEN.trim(), onEvent: onSlackEvent, onConnect: () => sync.tick(), log });
@@ -598,6 +604,7 @@ function startSlack() {
     }
     setInterval(() => sync.tick(), SWEEP_EVERY_MS); // @mentions in channels I'm not in never arrive over the socket
     setInterval(refreshMutes, MUTES_EVERY_MS);
+    setInterval(refreshGroups, 3600e3);
     setInterval(() => dir.refresh().then(() => broadcast('directory-changed')).catch(() => {}), 24 * 3600e3);
     brain.start();
     store.prune();
