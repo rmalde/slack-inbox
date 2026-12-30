@@ -26,7 +26,7 @@ URL: https://slack-inbox-816940909309.us-west1.run.app (IAP, ronak@trajectory.ai
 |---|---|
 | DMs / group DMs | every incoming message (bot-DM thread replies only if you're in the thread) |
 | Channels | every new top-level post, collected into one row per channel |
-| Channel threads | their own row: threads you started or replied in, threads on posts in the channel's pending update, anything that @mentions you or a user group you're in |
+| Channel threads | their own row only for threads you started or replied in, and anything that @mentions you or a user group you're in; the rest are read from the channel's row |
 | **Muted** channels | only messages that @mention you |
 
 Rows are split into **For you** (DMs, mentions, your threads) and

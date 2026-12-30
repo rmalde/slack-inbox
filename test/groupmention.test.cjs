@@ -41,17 +41,39 @@ test('a newly known group marks recent rows still in the inbox, once', async () 
   const { store, sync } = setup();
   store.mutate((d) => { d.meta.myGroups = []; });
   sync.ingest([
-    { channel: 'C1', ts: '10.000000', user: 'UX', text: 'root', threadTs: null, isReply: false },
-    reply({ tagBlob: '<!subteam^SMINE>' }),
+    { channel: 'C1', ts: '20.000000', user: 'UX', text: 'post', tagBlob: '<!subteam^SMINE>', threadTs: null, isReply: false },
   ]);
-  const key = 'C1:10.000000';
+  const key = 'C1:ch';
+  const post = reply({ tagBlob: '<!subteam^SMINE>', threadTs: null, isReply: false });
   assert.equal(store.items[key].mention, false);
   let searches = 0;
-  sync.searchSince = async () => { searches += 1; return [reply({ tagBlob: '<!subteam^SMINE>' })]; };
+  sync.searchSince = async () => { searches += 1; return [post]; };
   await sync.setMyGroups(['SMINE']);
   assert.equal(store.items[key].mention, true);
   store.archive([key]);
   await sync.setMyGroups(['SMINE']);
   assert.equal(searches, 1);
-  assert.equal(sync.markGroupMentions([reply({ tagBlob: '<!subteam^SMINE>' })]), 0, 'archived rows stay as they are');
+  assert.equal(sync.markGroupMentions([post]), 0, 'archived rows stay as they are');
+});
+
+test('threads I am not in stay inside the channel row', () => {
+  const { store, sync } = setup();
+  const root = { channel: 'C1', ts: '10.000000', user: 'UX', text: 'root', threadTs: null, isReply: false };
+  sync.ingest([root, reply({})]);
+  assert.deepEqual(Object.keys(store.items), ['C1:ch']);
+  assert.equal(store.items['C1:ch'].newCount, 1);
+  sync.ingest([reply({ ts: '21.000000', broadcast: true, text: 'to channel' })]);
+  assert.deepEqual(Object.keys(store.items), ['C1:ch']);
+  assert.equal(store.items['C1:ch'].lastText, 'to channel', 'also sent to the channel');
+  sync.ingest([reply({ ts: '22.000000', tagBlob: '<@UME>' })]);
+  sync.ingest([reply({ ts: '23.000000' })]);
+  assert.equal(store.items['C1:10.000000'].newCount, 2, 'its own row once I am tagged');
+});
+
+test('a thread I replied in or started keeps its own row', () => {
+  const { store, sync } = setup();
+  sync.ingest([reply({ user: 'UME' }), reply({ ts: '21.000000' })]);
+  assert.ok(store.items['C1:10.000000']);
+  sync.ingest([{ channel: 'C1', ts: '30.000000', user: 'UME', text: 'mine', threadTs: null, isReply: false }, reply({ ts: '31.000000', threadTs: '30.000000' })]);
+  assert.ok(store.items['C1:30.000000']);
 });

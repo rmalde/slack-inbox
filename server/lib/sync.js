@@ -13,10 +13,11 @@
 //   channel top-level ....... everything, unless the channel is muted — all of
 //                             a channel's new posts collect in ONE row per
 //                             channel ("C:ch"), like a DM
-//   channel thread reply .... its own row: threads I started / replied in,
-//                             threads already sitting in my inbox, threads on
-//                             posts in the channel's pending update, or
-//                             anything mentioning me
+//   channel thread reply .... its own row only for threads I started / replied
+//                             in, threads already sitting in my inbox, or
+//                             anything mentioning me. Other replies are read
+//                             from the channel's row; one also sent to the
+//                             channel counts as a channel post
 //   a tag of my group ....... same as mentioning me, in channels I'm in that
 //                             aren't muted
 //   muted channel ........... only messages that @mention me
@@ -161,6 +162,7 @@ class Sync {
       tagBlob: `${ev.text || ''} ${ev.attachments ? JSON.stringify(ev.attachments) : ''} ${ev.blocks ? JSON.stringify(ev.blocks) : ''}`,
       threadTs: thread,
       isReply: !!thread && thread !== ev.ts,
+      broadcast: ev.subtype === 'thread_broadcast',
     };
   }
 
@@ -196,12 +198,6 @@ class Sync {
     if (n.isReply) return `${n.channel}:${n.threadTs}`;
     if (kind === 'im' || kind === 'mpim') return `${n.channel}:dm`;
     return `${n.channel}:ch`;
-  }
-
-  // Is this thread's root part of the channel row's still-pending update?
-  inChannelUpdate(d, n) {
-    const ch = d.items[`${n.channel}:ch`];
-    return !!(ch && !Store.isArchived(ch) && ts(n.threadTs) > ts(ch.archivedTs));
   }
 
   mentionsMe(text) {
@@ -255,14 +251,14 @@ class Sync {
     const notify = [];
     let changed = false;
     this.store.mutate((d) => {
-      for (const n of msgs) {
+      for (let n of msgs) {
         const sk = `${n.channel}:${n.ts}`;
         if (this.seen.has(sk)) continue;
         this.seen.set(sk, true);
         if (this.seen.size > 8000) this.seen.delete(this.seen.keys().next().value);
         try { this.onMessage(n); } catch (e) { this.log('onMessage', e.message); }
 
-        const key = this.keyFor(n);
+        let key = this.keyFor(n);
         const kind = this.dir.convKind(n.channel);
         let it = d.items[key];
 
@@ -289,10 +285,16 @@ class Sync {
         let include = (member || mention) && (!muted || mention);
         // Thread replies: in channels and bot DMs, only threads I'm in (or
         // that are already open in the inbox). Human DMs notify everything.
+        // "Also send to channel" in any other thread is a channel post.
         const botDm = kind === 'im' && this.dir.isBotDm(n.channel);
         if (include && n.isReply && (kind === 'channel' || botDm)) {
-          include = mention || this.isParticipant(d, n, key) || (it && !Store.isArchived(it))
-            || (kind === 'channel' && this.inChannelUpdate(d, n));
+          include = mention || this.isParticipant(d, n, key) || !!(it && !Store.isArchived(it));
+          if (!include && n.broadcast && kind === 'channel') {
+            n = { ...n, isReply: false };
+            key = this.keyFor(n);
+            it = d.items[key];
+            include = true;
+          }
         }
         if (include && seed && isUnread) include = isUnread(n, key, d, mention);
 
