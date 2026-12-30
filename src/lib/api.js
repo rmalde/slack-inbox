@@ -5,11 +5,12 @@
 // opening slack:// links.
 
 const shell = typeof window !== 'undefined' ? window.shell || null : null;
-import { deepLink } from './slacklink';
+import { deepLink, webLink } from './slacklink';
 
 const listeners = new Map(); // channel -> Set(cb)
 let clientId = null;
 let team = null; // Slack workspace id, for slack:// links
+let domain = null; // Slack workspace name, for https links
 
 function emit(channel, ...args) {
   for (const cb of listeners.get(channel) || []) { try { cb(...args); } catch (e) { console.error(e); } }
@@ -179,7 +180,7 @@ export const isShell = !!shell;
 
 const api = {
   list: (since) => get(since ? `/api/list?since=${encodeURIComponent(since)}` : '/api/list'),
-  directory: () => get('/api/directory').then((d) => { if (d && d.teamId) team = d.teamId; return d; }),
+  directory: () => get('/api/directory').then((d) => { window.api.useTeam(d); return d; }),
   messages: (key) => get(`/api/items/${encodeURIComponent(key)}/messages`),
   threadMessages: (a) => post('/api/thread/messages', a),
   threadSend: (a) => post('/api/thread/send', a),
@@ -194,17 +195,21 @@ const api = {
   react: (a) => post('/api/react', a),
   // Opens at once from the row the app already has; only asks the server when
   // the workspace isn't known yet.
-  useTeam: (t) => { if (t) team = t; },
+  useTeam: (d) => { if (d && d.teamId) team = d.teamId; if (d && d.teamDomain) domain = d.teamDomain; },
   async openInSlack({ item, ts }) {
     if (team && item) { openUrl(deepLink(team, item, ts)); return true; }
     const r = await post('/api/items/link', { key: item.key, ts });
     if (r.ok) openUrl(r.deepLink);
     return r.ok;
   },
-  async copyLink({ key, threadTs }) {
-    const r = await post('/api/items/link', { key, threadTs, canonical: true });
-    if (!r.ok) return r;
-    try { await navigator.clipboard.writeText(r.url); return { ok: true }; } catch { return { ok: false }; }
+  // The thread on screen, or the channel when threadTs is null.
+  async copyLink({ channel, threadTs }) {
+    try {
+      if (!domain) domain = (await get('/api/session')).teamDomain;
+      if (!domain) return { ok: false };
+      await navigator.clipboard.writeText(webLink(domain, channel, threadTs));
+      return { ok: true };
+    } catch { return { ok: false }; }
   },
   // ⌘⇧C: a new Claude Code session, prefilled with the thread.
   async fixWithAgent({ key, threadTs }) {

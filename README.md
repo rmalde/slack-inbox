@@ -59,7 +59,7 @@ it is a local-only mute.
 
 `J`/`K` or arrows move · `⌘⇧E` archive (or unarchive in Archived) · `Z` undo ·
 `R`/`Enter` reply · `U` mark unread · `⌘⇧A` (or `O`) open in the Slack app ·
-`M` mute & hide · `⌘⇧L` copy link · `⌘⇧C` fix with agent (opens a new
+`M` mute & hide · `⌘L` copy link to the thread or channel · `⌘⇧C` fix with agent (opens a new
 Claude Code session, prefilled with the thread and its link) · `/` filter · `⌘1`/`⌘2`
 Inbox/Archived. In the composer `↵` sends, `⇧↵` newline, `Esc` returns to the
 list. In a browser tab the ⌘⇧ shortcuts work while the page has focus, except

@@ -419,7 +419,7 @@ export default function Reader({ item, dir, webConnected, onArchive, onUnread, o
   // otherwise this row, to an agent (a task; ⌥⌘⇧C in the Mac app: Claude Code).
   const fixWithAgent = () => onFixWithAgent(panel ? panel.threadTs : null);
   if (agentRef) agentRef.current = fixWithAgent;
-  if (copyLinkRef) copyLinkRef.current = () => onCopyLink(panel ? panel.threadTs : null);
+  if (copyLinkRef) copyLinkRef.current = () => onCopyLink(panel ? panel.threadTs : conv ? null : threadTs);
 
   useEffect(() => {
     if (!panel && !conv) return undefined;

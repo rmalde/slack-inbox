@@ -407,7 +407,7 @@ kbd {
 
 /* toast */
 .toast {
-  position: fixed; left: 50%; bottom: 20px; z-index: 50;
+  position: fixed; left: 50%; bottom: 88px; z-index: 50;
   display: flex; align-items: center; gap: 12px; padding: 6px 6px 6px 14px; min-height: 38px;
   border-radius: 8px; font-size: 13px; font-weight: 600;
   color: #fff; background: rgba(29, 28, 29, 0.94);
@@ -416,6 +416,7 @@ kbd {
   transition: opacity 180ms var(--ease-out), transform 180ms var(--ease-out);
 }
 @starting-style { .toast { opacity: 0; transform: translateX(-50%) translateY(8px); } }
+.toast:not(:has(button)) { padding-right: 14px; }
 .toast button { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 8px; border-radius: 5px; color: #fff; font-weight: 700; transition: background-color 150ms ease; }
 .toast kbd { color: rgba(255,255,255,0.6); box-shadow: inset 0 0 0 1px rgba(255,255,255,0.2); }
 

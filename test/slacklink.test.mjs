@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { deepLink } from '../src/lib/slacklink.js';
+import { deepLink, webLink } from '../src/lib/slacklink.js';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
@@ -16,4 +16,9 @@ test('matches the server', async () => {
     [{ kind: 'dm', channel: 'D1', lastTs: '0' }, undefined],
   ];
   for (const [it, m] of cases) assert.equal(deepLink('T1', it, m), s.deepLink(it, m));
+});
+
+test('copy link: the thread, or the whole channel', () => {
+  assert.equal(webLink('acme', 'C1', '1798609030.110209'), 'https://acme.slack.com/archives/C1/p1798609030110209');
+  assert.equal(webLink('acme', 'C1', null), 'https://acme.slack.com/archives/C1');
 });
