@@ -1,6 +1,8 @@
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Avatar from './Avatar';
 import Reactions from './Reactions';
+import MentionMenu from './MentionMenu';
+import { channelNames, encode, labelFor, mentionTargets, suggest, tagRanges, triggerAt } from '../lib/mentions';
 import { Mrkdwn, Emoji, plain } from '../lib/mrkdwn';
 import { msgTime, dayLabel, dayKey, fullTime, replyLabel } from '../lib/format';
 import { cached, freshFor, fetchInto, itemKey, threadKey, convKey } from '../lib/msgcache';
@@ -102,14 +104,34 @@ function Message({ m, dir, ctx, compact, isRoot, onReact, onOpenThread, isNew, a
   );
 }
 
-function Composer({ draftKey, placeholder, onSend, inputRef, autoFocus, onEscape, compact }) {
+// The text again, invisible, behind the box: it draws the background of each tag.
+function TagMirror({ text, ranges, mirrorRef }) {
+  const out = [];
+  let at = 0;
+  for (const r of ranges) {
+    out.push(text.slice(at, r.start), <mark key={r.start}>{text.slice(r.start, r.end)}</mark>);
+    at = r.end;
+  }
+  out.push(text.slice(at), '\u200b');
+  return <div className="composer-mirror" aria-hidden="true" ref={mirrorRef}>{out}</div>;
+}
+
+// messages: the open conversation's, so the people in it are suggested first.
+function Composer({ draftKey, placeholder, onSend, inputRef, autoFocus, onEscape, compact, dir, messages, notifyAll }) {
   const [text, setText] = useState('');
+  const [tags, setTags] = useState({}); // picked "@Name" -> what Slack needs
+  const [caret, setCaret] = useState(null); // null: not typing here
+  const [closedAt, setClosedAt] = useState(null); // the "@" whose menu esc closed
+  const [pick, setPick] = useState(0);
+  const mirrorRef = useRef(null);
   const [error, setError] = useState(null);
   const ownRef = useRef(null);
   const ref = inputRef || ownRef;
 
   useEffect(() => {
     setText(DRAFTS[draftKey] || '');
+    setTags(TAGS[draftKey] || {});
+    setCaret(null);
     setError(null);
     if (autoFocus && ref.current) ref.current.focus();
   }, [draftKey]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -119,7 +141,35 @@ function Composer({ draftKey, placeholder, onSend, inputRef, autoFocus, onEscape
     if (!el) return;
     el.style.height = '0px';
     el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
+    if (mirrorRef.current) mirrorRef.current.scrollTop = el.scrollTop;
   }, [text, ref]);
+
+  const byName = channelNames(dir);
+  const ranges = useMemo(() => tagRanges(text, tags, byName), [text, tags, byName]);
+  const trigger = caret == null ? null : triggerAt(text, caret, tags, byName);
+  const open = !!trigger && trigger.start !== closedAt;
+  const targets = useMemo(() => (open ? mentionTargets(dir) : null), [open, dir]);
+  const query = open ? trigger.sign + trigger.query : '';
+  const results = useMemo(() => {
+    if (!open) return [];
+    const near = trigger.sign === '@' ? [...new Set((messages || []).map((m) => m.user).reverse())].filter((u) => u && u !== dir.me) : [];
+    return suggest(targets, trigger, { near, notifyAll });
+  }, [targets, query]); // eslint-disable-line react-hooks/exhaustive-deps
+  const active = Math.min(pick, results.length - 1);
+  const menu = open && results.length > 0;
+
+  const insert = (t) => {
+    const el = ref.current;
+    const label = labelFor(t, tags, text);
+    const next = { ...tags, [label]: t.token };
+    setTags(next); saveTags(draftKey, next);
+    el.focus();
+    el.setSelectionRange(trigger.start, caret);
+    // Goes in like typing, so ⌘Z takes it out again.
+    document.execCommand('insertText', false, text[caret] === ' ' ? label : `${label} `);
+    if (text[caret] === ' ') el.setSelectionRange(trigger.start + label.length + 1, trigger.start + label.length + 1);
+  };
+  const trackCaret = (el) => setCaret(el.selectionStart === el.selectionEnd ? el.selectionEnd : null);
 
   // The message shows in the list right away (see useOutbox); the box clears
   // immediately and only gets the text back if Slack rejects it.
@@ -127,29 +177,51 @@ function Composer({ draftKey, placeholder, onSend, inputRef, autoFocus, onEscape
     const t = text.trim();
     if (!t) return;
     const k = draftKey;
+    const sentTags = tags;
     setText(''); setDraft(k, '');
+    setTags({}); saveTags(k, null);
     setError(null);
-    Promise.resolve(onSend(t)).catch((e) => ({ ok: false, error: e.message })).then((r) => {
+    Promise.resolve(onSend(encode(t, sentTags, byName))).catch((e) => ({ ok: false, error: e.message })).then((r) => {
       if (r && r.ok) return;
-      if (!DRAFTS[k]) { setDraft(k, t); setText((cur) => cur || t); }
+      if (!DRAFTS[k]) { setDraft(k, t); saveTags(k, sentTags); setText((cur) => cur || t); setTags((cur) => ({ ...sentTags, ...cur })); }
       setError((r && r.error) || 'Could not send');
     });
   };
 
   return (
     <div className={`composer-wrap${compact ? ' compact' : ''}`}>
+      {menu && <MentionMenu results={results} active={active} dir={dir} onHover={setPick} onPick={insert} />}
       <div className="composer">
+        <div className="composer-field">
+        {ranges.length > 0 && <TagMirror text={text} ranges={ranges} mirrorRef={mirrorRef} />}
         <textarea
           ref={ref}
           rows={1}
           value={text}
           placeholder={placeholder}
-          onChange={(e) => { setText(e.target.value); setDraft(draftKey, e.target.value); }}
+          aria-autocomplete="list"
+          aria-controls={menu ? 'mention-list' : undefined}
+          aria-activedescendant={menu ? `mention-${results[active].id}` : undefined}
+          onChange={(e) => {
+            setText(e.target.value); setDraft(draftKey, e.target.value);
+            trackCaret(e.target); setPick(0);
+            if (closedAt != null && !/[@#]/.test(e.target.value[closedAt] || '')) setClosedAt(null);
+          }}
+          onSelect={(e) => trackCaret(e.currentTarget)}
+          onBlur={() => setCaret(null)}
+          onScroll={(e) => { if (mirrorRef.current) mirrorRef.current.scrollTop = e.currentTarget.scrollTop; }}
           onKeyDown={(e) => {
+            if (menu && !e.nativeEvent.isComposing) {
+              const d = e.key === 'ArrowDown' || (e.ctrlKey && e.key === 'n') ? 1 : e.key === 'ArrowUp' || (e.ctrlKey && e.key === 'p') ? -1 : 0;
+              if (d && !e.metaKey && !e.shiftKey) { e.preventDefault(); setPick((active + d + results.length) % results.length); return; }
+              if ((e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey && !e.metaKey) { e.preventDefault(); insert(results[active]); return; }
+              if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setClosedAt(trigger.start); return; }
+            }
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); }
             if (e.key === 'Escape') { e.stopPropagation(); e.currentTarget.blur(); if (onEscape) onEscape(); }
           }}
         />
+        </div>
         <button type="button" className="send" disabled={!text.trim()} onClick={submit} aria-label="Send">
           <SendIcon size={15} />
         </button>
@@ -191,6 +263,13 @@ const DRAFTS = (() => { try { return JSON.parse(localStorage.getItem('drafts')) 
 function setDraft(k, text) {
   if (text) DRAFTS[k] = text; else delete DRAFTS[k];
   try { localStorage.setItem('drafts', JSON.stringify(DRAFTS)); } catch { /* ignore */ }
+}
+
+// Which names in each draft are tags.
+const TAGS = (() => { try { return JSON.parse(localStorage.getItem('draft-tags')) || {}; } catch { return {}; } })();
+function saveTags(k, tags) {
+  if (tags && Object.keys(tags).length) TAGS[k] = tags; else delete TAGS[k];
+  try { localStorage.setItem('draft-tags', JSON.stringify(TAGS)); } catch { /* ignore */ }
 }
 
 const tsn = (s) => parseFloat(s || 0);
@@ -336,7 +415,7 @@ function ThreadPanel({ channel, threadTs, dir, ctx, onClose, title }) {
           {shown && <MessageList messages={shown} dir={dir} ctx={{ ...ctx, openInSlack: (ts) => ctx.openInSlack(ts || threadTs) }} isThread onReact={react} />}
         </div>
       </div>
-      <Composer draftKey={tkey} placeholder="Reply in thread…" onSend={send} autoFocus onEscape={onClose} compact />
+      <Composer draftKey={tkey} placeholder="Reply in thread…" onSend={send} autoFocus onEscape={onClose} compact dir={dir} messages={shown} />
     </aside>
   );
 }
@@ -510,7 +589,7 @@ export default function Reader({ item, dir, webConnected, onArchive, onUnread, o
           </div>
         </div>
 
-        <Composer draftKey={conv ? `${channel}:conv` : item.key} placeholder={`${isThread ? 'Reply in thread' : `Message ${isChannel ? `#${name}` : name}`}…`} onSend={send} inputRef={composerRef} />
+        <Composer draftKey={conv ? `${channel}:conv` : item.key} placeholder={`${isThread ? 'Reply in thread' : `Message ${isChannel ? `#${name}` : name}`}…`} onSend={send} inputRef={composerRef} dir={dir} messages={shown} notifyAll={isChannel && !isThread} />
       </div>
       {panel && (
         <ThreadPanel channel={item.channel} threadTs={panel.threadTs} dir={dir} ctx={ctx} title={item.title}

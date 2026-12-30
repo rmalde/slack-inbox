@@ -108,7 +108,8 @@ function itemFor(key) {
 function plain(text) {
   return String(text || '')
     .replace(/<@(\w+)(?:\|([^>]+))?>/g, (_m, id, l) => `@${l || dir.userName(id)}`)
-    .replace(/<#\w+\|([^>]*)>/g, '#$1')
+    .replace(/<#(\w+)(?:\|([^>]*))?>/g, (_m, id, l) => `#${l || dir.channelName(id) || 'channel'}`)
+    .replace(/<!subteam\^(\w+)(?:\|([^>]+))?>/g, (_m, id, l) => l || `@${((store.meta.groups || []).find((g) => g.id === id) || { handle: 'team' }).handle}`)
     .replace(/<!(here|channel|everyone)[^>]*>/g, '@$1')
     .replace(/<([^|>]+)\|([^>]+)>/g, '$2')
     .replace(/<([^>]+)>/g, '$1')
@@ -172,7 +173,12 @@ async function refreshMutes() {
 
 async function refreshGroups() {
   if (!web.connected) return;
-  try { await sync.setMyGroups(await web.groupsOf(store.meta.me)); } catch (e) { log('groups', e.message); }
+  try {
+    const all = await web.groups();
+    const groups = all.map(({ id, handle, name }) => ({ id, handle, name }));
+    if (JSON.stringify(groups) !== JSON.stringify(store.meta.groups)) { store.mutate((d) => { d.meta.groups = groups; }); broadcast('directory-changed'); }
+    await sync.setMyGroups(all.filter((g) => g.users.includes(store.meta.me)).map((g) => g.id).sort());
+  } catch (e) { log('groups', e.message); }
 }
 
 async function onSlackEvent(ev) {
@@ -271,7 +277,7 @@ route('GET', /^\/api\/list$/, (req) => {
   return { ...listDiff(Object.values(store.items).filter(visible).map(viewItem), since), status: statusPayload() };
 });
 route('GET', /^\/api\/directory$/, () => {
-  const channels = {};
+  const channels = { ...dir.publics }; // every public channel, plus the private ones I'm in
   for (const [id, c] of Object.entries(dir.convs)) if (c.name && !c.im && !c.mpim) channels[id] = c.name;
   const me = store.meta.me;
   const convs = {}; // what ⌘K can open
@@ -279,7 +285,7 @@ route('GET', /^\/api\/directory$/, () => {
     const c = dir.convs[id];
     convs[id] = { kind: dir.convKind(id), title: dir.convTitle(id, me), private: !!c.private, user: c.user || (c.members || []).find((u) => u !== me) || null };
   }
-  return { users: dir.users, channels, convs, me, customEmoji, teamId: store.meta.teamId || null, teamDomain: store.meta.teamDomain || null };
+  return { users: dir.users, channels, convs, me, customEmoji, groups: store.meta.groups || [], teamId: store.meta.teamId || null, teamDomain: store.meta.teamDomain || null };
 });
 route('POST', /^\/api\/jump$/, async (req) => {
   const body = await readBody(req);

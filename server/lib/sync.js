@@ -92,7 +92,7 @@ class Sync {
         d.meta.teamDomain = host ? host[1] : null;
       });
     }
-    if (!Object.keys(this.dir.users).length || Date.now() - this.dir.fetchedAt > 6 * 3600e3) {
+    if (!Object.keys(this.dir.users).length || !this.dir.publics || Date.now() - this.dir.fetchedAt > 6 * 3600e3) {
       this.status.phase = 'directory';
       await this.dir.refresh();
     } else {

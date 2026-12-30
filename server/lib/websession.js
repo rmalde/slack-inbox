@@ -93,9 +93,9 @@ class WebSession {
 
   // User groups (@team, @gtm…) that include this person. The public token has
   // no usergroups:read.
-  async groupsOf(user) {
+  async groups() {
     const r = await this.call('usergroups.list', { include_users: 'true' });
-    return (r.usergroups || []).filter((g) => !g.date_delete && (g.users || []).includes(user)).map((g) => g.id).sort();
+    return (r.usergroups || []).filter((g) => !g.date_delete).map((g) => ({ id: g.id, handle: g.handle, name: g.name, users: g.users || [] }));
   }
 
   async customEmoji() {
