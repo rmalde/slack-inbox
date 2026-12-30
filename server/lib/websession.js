@@ -91,6 +91,13 @@ class WebSession {
     return this.call('users.prefs.setNotifications', { name: 'muted', value: muted ? 'true' : 'false', global: 'false', channel_id: channel });
   }
 
+  // User groups (@team, @gtm…) that include this person. The public token has
+  // no usergroups:read.
+  async groupsOf(user) {
+    const r = await this.call('usergroups.list', { include_users: 'true' });
+    return (r.usergroups || []).filter((g) => !g.date_delete && (g.users || []).includes(user)).map((g) => g.id).sort();
+  }
+
   async customEmoji() {
     const r = await this.call('emoji.list');
     return r.emoji || {};

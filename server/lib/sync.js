@@ -17,6 +17,8 @@
 //                             threads already sitting in my inbox, threads on
 //                             posts in the channel's pending update, or
 //                             anything mentioning me
+//   a tag of my group ....... same as mentioning me, in channels I'm in that
+//                             aren't muted
 //   muted channel ........... only messages that @mention me
 // My own messages never create or unarchive an item (email semantics), but
 // they mark the thread as one I participate in.
@@ -25,6 +27,7 @@ const slack = require('./slack');
 const { Store, ts } = require('./store');
 
 const SEED_DAYS = 3;
+const GROUP_BACKFILL_DAYS = 3;
 const OVERLAP_S = 180; // search indexing lags a few seconds; re-scan a window
 
 function threadOfPermalink(p) {
@@ -205,6 +208,39 @@ class Sync {
     return !!text && text.includes(`<@${this.me}`);
   }
 
+  // A tag of a user group I'm in: <!subteam^S…> in text, usergroup_id in blocks.
+  mentionsMyGroup(text) {
+    return !!text && (this.store.meta.myGroups || []).some((id) => text.includes(`<!subteam^${id}`) || text.includes(`"usergroup_id":"${id}"`));
+  }
+
+  // My groups, as Slack has them now. Rows still in the inbox that a newly
+  // known group was tagged in lately are marked as mentions too.
+  async setMyGroups(ids) {
+    const before = this.store.meta.myGroups || [];
+    if (ids.join() !== before.join()) this.store.mutate((d) => { d.meta.myGroups = ids; });
+    const done = this.store.meta.groupsBackfilled || [];
+    if (this._backfilling || ids.every((id) => done.includes(id))) return;
+    this._backfilling = true;
+    try {
+      this.markGroupMentions(await this.searchSince(Date.now() / 1000 - GROUP_BACKFILL_DAYS * 86400));
+      this.store.mutate((d) => { d.meta.groupsBackfilled = ids; });
+    } finally { this._backfilling = false; }
+  }
+
+  markGroupMentions(msgs) {
+    let changed = 0;
+    this.store.mutate((d) => {
+      for (const n of msgs) {
+        const it = d.items[this.keyFor(n)];
+        if (!it || it.mention || n.user === this.me || Store.isArchived(it)) continue;
+        if (ts(n.ts) <= ts(it.archivedTs) || this.store.isMuted(n.channel) || !this.dir.member.has(n.channel)) continue;
+        if (this.mentionsMyGroup(n.tagBlob || n.text)) { it.mention = true; changed += 1; }
+      }
+    });
+    if (changed) this.onChange();
+    return changed;
+  }
+
   isParticipant(d, n, key) {
     if (d.myThreads[key]) return true;
     const it = d.items[key];
@@ -246,9 +282,10 @@ class Sync {
           continue;
         }
 
-        const mention = this.mentionsMe(n.tagBlob || n.text);
         const member = this.dir.member.has(n.channel) || !this.dir.fetchedAt;
         const muted = this.store.isMuted(n.channel) || (d.mutes.local[n.channel]);
+        const tags = n.tagBlob || n.text;
+        const mention = this.mentionsMe(tags) || (member && !muted && this.mentionsMyGroup(tags));
         let include = (member || mention) && (!muted || mention);
         // Thread replies: in channels and bot DMs, only threads I'm in (or
         // that are already open in the inbox). Human DMs notify everything.
