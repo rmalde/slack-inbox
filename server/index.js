@@ -279,7 +279,7 @@ route('GET', /^\/api\/directory$/, () => {
     const c = dir.convs[id];
     convs[id] = { kind: dir.convKind(id), title: dir.convTitle(id, me), private: !!c.private, user: c.user || (c.members || []).find((u) => u !== me) || null };
   }
-  return { users: dir.users, channels, convs, me, customEmoji, teamId: store.meta.teamId || null };
+  return { users: dir.users, channels, convs, me, customEmoji, teamId: store.meta.teamId || null, teamDomain: store.meta.teamDomain || null };
 });
 route('POST', /^\/api\/jump$/, async (req) => {
   const body = await readBody(req);

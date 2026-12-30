@@ -120,7 +120,7 @@ export default function App() {
   useEffect(() => {
     (async () => {
       const [list, d] = await Promise.all([load('list'), load('directory'), restore()]);
-      if (d) window.api.useTeam(d.teamId);
+      if (d) window.api.useTeam(d);
       if (d && !loaded.current.dir) setDir({ ...EMPTY_DIR, ...d });
       if (!list || loaded.current.list) return;
       loaded.current.list = list.at;
@@ -338,7 +338,7 @@ export default function App() {
 
   const copyLink = async (threadTs) => {
     if (!selected) return;
-    const r = await window.api.copyLink({ key: selected.key, threadTs });
+    const r = await window.api.copyLink({ channel: selected.channel, threadTs });
     showToast(r.ok ? 'Link copied' : 'Couldn’t copy link');
   };
 
@@ -384,6 +384,11 @@ export default function App() {
       if (!isShell && (e.metaKey || e.ctrlKey) && !e.shiftKey && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
         e.preventDefault();
         onCmd(e.key === 'ArrowDown' ? 'next' : 'prev');
+        return;
+      }
+      if ((e.metaKey || (e.ctrlKey && !IS_MAC)) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'l') {
+        e.preventDefault(); // works while typing too
+        if (!e.repeat) onCmd('copy-link');
         return;
       }
       if ((e.metaKey || (e.ctrlKey && !IS_MAC)) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
@@ -478,7 +483,7 @@ export default function App() {
             <div className="pop-keys">
               <span><kbd>J</kbd><kbd>K</kbd> move</span><span><kbd>⌘⇧E</kbd> archive</span><span><kbd>Z</kbd> undo</span>
               <span><kbd>R</kbd> reply</span><span><kbd>U</kbd> unread</span><span><kbd>⌘⇧A</kbd> open in Slack</span>
-              <span><kbd>M</kbd> mute &amp; hide</span><span><kbd>⌘⇧C</kbd> fix with agent</span><span><kbd>⌘⇧L</kbd> copy link</span><span><kbd>/</kbd> filter</span><span><kbd>⌘K</kbd> jump to</span>
+              <span><kbd>M</kbd> mute &amp; hide</span><span><kbd>⌘⇧C</kbd> fix with agent</span><span><kbd>⌘L</kbd> copy link</span><span><kbd>/</kbd> filter</span><span><kbd>⌘K</kbd> jump to</span>
             </div>
           </div>
         )}

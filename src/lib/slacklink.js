@@ -14,3 +14,9 @@ export function deepLink(team, it, msgTs) {
   }
   return `slack://channel?${q}`;
 }
+
+// The https link to share: a thread's first message, or the whole channel/DM.
+export function webLink(domain, channel, threadTs) {
+  const base = `https://${domain}.slack.com/archives/${channel}`;
+  return ts(threadTs) ? `${base}/p${String(threadTs).replace('.', '')}` : base;
+}
