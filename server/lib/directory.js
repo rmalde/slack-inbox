@@ -12,12 +12,13 @@ class Directory {
   constructor(saved, persist = () => {}) {
     this.users = {};    // id -> { name, real, avatar, bot, deleted }
     this.convs = {};    // id -> { name, im, mpim, private, user, members? }
+    this.publics = null; // id -> name of every public channel, joined or not
     this.member = new Set();
     this.fetchedAt = 0;
     this.persist = persist;
     this.onAdd = null;  // called when ensureUser resolves someone new
     if (saved) {
-      Object.assign(this, { users: saved.users || {}, convs: saved.convs || {}, fetchedAt: saved.fetchedAt || 0 });
+      Object.assign(this, { users: saved.users || {}, convs: saved.convs || {}, publics: saved.publics || null, fetchedAt: saved.fetchedAt || 0 });
       this.member = new Set(Object.keys(this.convs));
     }
     this._pendingUsers = new Map();
@@ -26,7 +27,7 @@ class Directory {
   _save() {
     clearTimeout(this._saveT);
     this._saveT = setTimeout(() => {
-      Promise.resolve(this.persist({ users: this.users, convs: this.convs, fetchedAt: this.fetchedAt })).catch(() => {});
+      Promise.resolve(this.persist({ users: this.users, convs: this.convs, publics: this.publics, fetchedAt: this.fetchedAt })).catch(() => {});
     }, 500);
   }
 
@@ -42,12 +43,14 @@ class Directory {
   }
 
   async refresh() {
-    const [users, convs] = await Promise.all([
+    const [users, convs, publics] = await Promise.all([
       slack.paginate('users.list', {}, 'members'),
       slack.paginate('users.conversations', {
         types: 'public_channel,private_channel,im,mpim', exclude_archived: true,
       }, 'channels'),
+      slack.paginate('conversations.list', { types: 'public_channel', exclude_archived: true }, 'channels').catch(() => null),
     ]);
+    if (publics || !this.publics) this.publics = Object.fromEntries((publics || []).map((c) => [c.id, c.name]));
     for (const u of users) this.users[u.id] = Directory._user(u);
     const next = {};
     for (const c of convs) {
@@ -125,6 +128,8 @@ class Directory {
     this.member.delete(id);
     this._save();
   }
+
+  channelName(id) { return (this.convs[id] && this.convs[id].name) || (this.publics && this.publics[id]) || null; }
 
   userName(id) { return (this.users[id] && this.users[id].name) || id || 'Someone'; }
 

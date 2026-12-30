@@ -8,11 +8,12 @@ import InboxList from './components/InboxList';
 import Reader from './components/Reader';
 import QuickSwitch from './components/QuickSwitch';
 import { plain } from './lib/mrkdwn';
+import { noteItems } from './lib/mentions';
 import { SettingsIcon, CheckIcon } from './components/Icons';
 import { setBadge, push, isShell } from './lib/api';
 
 const RESUME = resumePlace();
-const EMPTY_DIR = { users: {}, channels: {}, convs: {}, me: null, customEmoji: {} };
+const EMPTY_DIR = { users: {}, channels: {}, convs: {}, me: null, customEmoji: {}, groups: [] };
 const IS_MAC = /Mac/.test(navigator.platform);
 const tsNum = (s) => parseFloat(s || 0);
 const sortKey = (i) => tsNum(i.lastIncomingTs !== '0' ? i.lastIncomingTs : i.lastTs);
@@ -51,6 +52,7 @@ export default function App() {
   const [pending] = useState(createPending);
   const [pendingN, setPendingN] = useState(0); // bumped when `pending` changes
   const items = useMemo(() => pending.apply(rows), [rows, pending, pendingN]);
+  noteItems(items); // tag suggestions: the active ones first
   const [status, setStatus] = useState(null);
   const [dir, setDir] = useState(EMPTY_DIR);
   const [view, setViewRaw] = useState(RESUME.view || 'inbox');
@@ -424,6 +426,15 @@ export default function App() {
 
   const inboxZero = view === 'inbox' && counts.inbox === 0 && status && status.phase === 'live' && !query;
 
+  // Over the foot of the list, clear of the message being read. On a phone the
+  // list can be hidden, so it goes over the page.
+  const toastView = toast && (
+    <div className={`toast${narrow ? ' over' : ''}`} key={toast.id} role="status">
+      <span>{toast.text}</span>
+      {toast.undo && <button type="button" onClick={undo}>Undo <kbd>Z</kbd></button>}
+    </div>
+  );
+
   return (
     <div className={`app${narrow ? (readerOpen && selected ? ' m-reader' : ' m-list') : ''}${isShell ? ' shell' : ''}`}>
       <InboxList
@@ -445,6 +456,7 @@ export default function App() {
         setSort={setSort}
       />
       <div className="list-footer">
+        {!narrow && toastView}
         {status && !status.webConnected && (
           <div className="connect-card">
             <div className="connect-text">
@@ -525,12 +537,7 @@ export default function App() {
 
       {switching && <QuickSwitch dir={dir} items={items} onPick={jumpTo} onClose={() => setSwitching(false)} />}
 
-      {toast && (
-        <div className="toast" key={toast.id} role="status">
-          <span>{toast.text}</span>
-          {toast.undo && <button type="button" onClick={undo}>Undo <kbd>Z</kbd></button>}
-        </div>
-      )}
+      {narrow && toastView}
     </div>
   );
 }

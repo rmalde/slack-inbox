@@ -36,6 +36,7 @@ export function Emoji({ name, custom, size, bare }) {
   return <span className="emoji-missing">:{name}:</span>;
 }
 
+const groupName = (dir, id) => `@${((dir.groups || []).find((g) => g.id === id) || { handle: 'team' }).handle}`;
 const userName = (dir, id) => (dir.users[id] && dir.users[id].name) || id;
 
 // Plain-text rendering for list previews and notifications.
@@ -46,7 +47,7 @@ export function plain(text, dir) {
       .replace(/```([\s\S]*?)```/g, '$1')
       .replace(/<@(\w+)(?:\|([^>]+))?>/g, (_m, id, label) => `@${label || userName(dir, id)}`)
       .replace(/<#(\w+)(?:\|([^>]*))?>/g, (_m, id, label) => `#${label || dir.channels[id] || 'channel'}`)
-      .replace(/<!subteam\^\w+(?:\|([^>]+))?>/g, (_m, l) => l || '@team')
+      .replace(/<!subteam\^(\w+)(?:\|([^>]+))?>/g, (_m, id, l) => l || groupName(dir, id))
       .replace(/<!(here|channel|everyone)[^>]*>/g, '@$1')
       .replace(/<([^|>]+)\|([^>]+)>/g, '$2')
       .replace(/<(https?:[^>]+)>/g, '$1')
@@ -97,7 +98,7 @@ function renderAngle(body, dir, ctx, k) {
   if (target.startsWith('#')) {
     return <span key={k} className="mention chan">#{label || dir.channels[target.slice(1)] || 'channel'}</span>;
   }
-  if (target.startsWith('!subteam')) return <span key={k} className="mention">{label || '@team'}</span>;
+  if (target.startsWith('!subteam')) return <span key={k} className="mention">{label || groupName(dir, target.split('^')[1])}</span>;
   if (target.startsWith('!')) {
     const n = target.slice(1).split('^')[0];
     return <span key={k} className="mention loud">@{n}</span>;
